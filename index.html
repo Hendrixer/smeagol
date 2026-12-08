@@ -1,0 +1,1761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sméagol Avatar</title>
+<link rel="icon" href="data:,">
+<!--
+  SMÉAGOL // PRECIOUS CAM — live webcam + mic tracked Sméagol / Gollum stream avatar
+  A layered 2.5D illustrated head: real 3D anchor points (yaw / pitch / roll + weak perspective) drive a
+  bezier-drawn skull silhouette (envelope of elliptical cross-sections), huge watery eyes, pointed cave
+  ears, crooked sparse teeth, pinched nose and spring-physics hair strands. Two renderers share the art:
+    CARTOON — crisp hi-DPI vector, cel shading, rim light, thick ink outline
+    PIXEL   — the same scene rasterised into a ~192 px buffer, palette-quantised, 1 px pixel outline,
+              nearest-neighbour upscaled ("not too pixelated")
+  On top of tracking runs an additive "split personality" engine: random eye twitches + a mood state
+  machine (SMEAGOL / GOLLUM / PARANOID / PRECIOUS) that blends harder when you go idle.
+
+  URL params
+    ?style=pixel|cartoon   renderer (default pixel, remembered)      ?px=192   pixel resolution (96–320)
+    ?bg=clear|cave         transparent (default) or dark cave         ?hud=0    hide all controls (OBS) · ?hud=open
+    ?mind=auto|idle|off    autonomous mood/twitch engine              ?mirror=0|1
+    ?demo=1                no webcam: mouse tracks head/eyes, hold Space / mouse = talk
+    ?cam=text              prefer a camera whose label contains text (default: OS default camera)
+    ?mic=1|0               ask for the mic at load / never use it     ?gate=-42 ?gain=2.0
+    ?pose=y,p,r            freeze head (degrees)    ?mood=smeagol|gollum|paranoid|precious (hold a mood)
+    ?twitch=1              twitch every ~2 s        ?talk=1  force talking   ?quant=0 no palette quantise
+    ?scale=1 ?fps=30 ?dpr=2 ?settle=1.5 (pre-roll N seconds of sim before the first frame) ?debug=1 (state in the title)
+  Keys: 1 Sméagol · 2 Gollum frown · 3 Paranoid · 4 Precious · T twitch · P pixel/cartoon · R recenter
+        M mirror · B background · V mic · H HUD · Space (hold) talk
+  SSE (/api/events): recenter · mood {mood: smeagol|gollum|frown|paranoid|precious|twitch|auto|pixel|cartoon} · gain {delta}
+-->
+<style>
+  :root { --stone:#0a0c09; --moss:#7f9a6a; --mossHi:#b9d79c; --bone:#e4e0cd; --ash:#7a7c6e; --soot:#262920;
+          --ring:#e2b146; --ringHot:#ffd877; --eye:#9fd6ee; --blood:#d4483f;
+          --font:'Cascadia Mono','Consolas','Menlo',monospace; }
+  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:transparent; }
+  html.bg-cave, html.bg-cave body { background:#040504; }
+  html.bg-preview body { background:#0b0c0a repeating-conic-gradient(#10120f 0 25%, #080907 0 50%) 0 0 / 32px 32px; }
+  canvas#c { position:absolute; left:0; top:0; width:100%; height:100%; display:block; }
+
+  #hud { position:fixed; left:16px; bottom:16px; z-index:5; font:500 11px/1.5 var(--font); color:var(--bone);
+         letter-spacing:1.6px; text-transform:uppercase; user-select:none; max-width:calc(100vw - 32px); }
+  #hud.off { display:none; }
+  #hud button, #hud select { font:inherit; letter-spacing:inherit; text-transform:inherit; color:var(--bone);
+         background:rgba(10,12,9,.84); border:1px solid rgba(185,215,156,.16); border-radius:3px; cursor:pointer; }
+  #hud button:hover, #hud select:hover { border-color:rgba(185,215,156,.45); }
+  #hud button:focus-visible, #hud select:focus-visible, #hud input:focus-visible { outline:1px solid var(--ring); outline-offset:1px; }
+  #pill { display:flex; align-items:center; gap:9px; padding:5px 7px 5px 9px; opacity:.74; border-radius:14px !important; }
+  #pill:hover { opacity:1; }
+  #hud .dot { width:7px; height:7px; border-radius:50%; background:var(--ash); flex:none; }
+  #hud[data-mode="live"] .dot { background:var(--mossHi); box-shadow:0 0 8px #c9f2a6; }
+  #hud[data-mode="fallback"] .dot { background:var(--blood); box-shadow:0 0 8px #ff5a4e; }
+  #hud[data-mode="starting"] .dot { background:var(--ring); animation:blink 1s steps(2) infinite; }
+  #hud[data-mode="noface"] .dot { background:var(--ring); opacity:.5; }
+  #hud[data-mode="demo"] .dot { background:var(--eye); }
+  @keyframes blink { 50% { opacity:.15; } }
+  .badge { padding:0 6px; border:1px solid currentColor; border-radius:8px; font-weight:700; font-size:10px; letter-spacing:1.4px; }
+  .badge[data-mood="smeagol"]  { color:var(--eye); }
+  .badge[data-mood="gollum"]   { color:var(--blood); }
+  .badge[data-mood="paranoid"] { color:var(--mossHi); }
+  .badge[data-mood="precious"] { color:var(--ringHot); text-shadow:0 0 6px rgba(255,216,119,.6); }
+  .badge[data-mood="off"]      { color:var(--ash); }
+  #panel { display:none; margin-bottom:8px; width:344px; max-width:100%; box-sizing:border-box; padding:12px 14px 10px;
+           background:linear-gradient(180deg, rgba(16,19,14,.92), rgba(7,8,6,.92)); border:1px solid rgba(185,215,156,.14);
+           border-radius:6px; position:relative; box-shadow:0 6px 30px rgba(0,0,0,.5); }
+  #hud.open #panel { display:block; }
+  #hud.open #pill { opacity:1; }
+  .hdr { color:var(--ash); margin:-2px 0 8px; white-space:nowrap; overflow:hidden; }
+  .hdr b { color:var(--ringHot); font-weight:600; }
+  .kv { display:flex; gap:6px; white-space:nowrap; }
+  .kv .k { color:var(--ash); }
+  .kv .fill { flex:1; overflow:hidden; color:var(--soot); }
+  .kv .fill::before { content:'................................................'; }
+  .kv .v { overflow:hidden; text-overflow:ellipsis; max-width:190px; }
+  .kv .v.gold { color:var(--mossHi); } .kv .v.red { color:var(--blood); }
+  .sels { display:grid; grid-template-columns:auto 1fr; gap:5px 8px; align-items:center; margin:9px 0 7px; }
+  .sels label { color:var(--ash); white-space:nowrap; }
+  .sels label kbd { font:inherit; color:var(--soot); }
+  .sels input[type="range"] { width:100%; accent-color:var(--ring); cursor:pointer; margin:0; }
+  .sels select { width:100%; min-width:0; padding:4px 6px; }
+  .sels select option { background:#0a0c09; color:var(--bone); }
+  .seg { display:flex; gap:4px; }
+  .seg button { flex:1; padding:4px 4px; }
+  #hud .seg button.on { background:rgba(226,177,70,.16); border-color:rgba(226,177,70,.7); color:var(--ringHot); }
+  .btns { display:grid; grid-template-columns:1fr 1fr 1fr; gap:5px; }
+  .btns button { padding:5px 5px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .btns button kbd { font:inherit; color:var(--ash); }
+  #hud .btns button.on { border-color:rgba(226,177,70,.6); }
+  #hud .btns button.mood-on { border-color:rgba(226,177,70,.85); color:var(--ringHot); }
+  .foot { margin-top:8px; color:var(--ash); font-size:10px; letter-spacing:1.2px; }
+  #vid { position:fixed; left:0; top:0; width:2px; height:2px; opacity:0; pointer-events:none; }
+  #hud.open.has-video ~ #vid { left:16px; top:auto; width:160px; height:90px; opacity:.9; object-fit:cover; border-radius:4px;
+           bottom:calc(16px + var(--hudH, 300px) + 8px); border:1px solid rgba(185,215,156,.14); }
+  #vid.mirror { transform:scaleX(-1); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" class="off" data-mode="boot">
+  <div id="panel">
+    <div class="hdr">┤ <b>SMÉAGOL</b> // MY PRECIOUS CAM ├──────</div>
+    <div class="kv"><span class="k">&gt; track</span><span class="fill"></span><span class="v" id="stTrack">BOOT</span></div>
+    <div class="kv"><span class="k">&gt; mood</span><span class="fill"></span><span class="v" id="stMood">SMEAGOL</span></div>
+    <div class="kv"><span class="k">&gt; cam</span><span class="fill"></span><span class="v" id="stCam">--</span></div>
+    <div class="kv"><span class="k">&gt; mic</span><span class="fill"></span><span class="v" id="stMic">OFF</span></div>
+    <div class="kv"><span class="k">&gt; voice</span><span class="fill"></span><span class="v" id="stVoice">░░░░░░░░ 0%</span></div>
+    <div class="kv"><span class="k">&gt; idle</span><span class="fill"></span><span class="v" id="stIdle">0%</span></div>
+    <div class="kv"><span class="k">&gt; fps</span><span class="fill"></span><span class="v" id="stFps">--</span></div>
+    <div class="sels">
+      <label for="camSel">CAM</label><select id="camSel" title="Camera"></select>
+      <label for="micSel">MIC</label><select id="micSel" title="Microphone"></select>
+      <label for="gateRng" id="gateLbl">GATE -42</label><input id="gateRng" type="range" min="-55" max="-14" step="1" value="-42" title="Mic noise gate threshold (dB)" />
+      <label for="gainRng" id="gainLbl">GAIN 2.0x</label><input id="gainRng" type="range" min="0.4" max="4.0" step="0.1" value="2.0" title="Mic gain multiplier" />
+      <label>STYLE <kbd>P</kbd></label><div class="seg" id="segStyle"><button type="button" data-v="pixel">PIXEL</button><button type="button" data-v="cartoon">CARTOON</button></div>
+      <label for="resRng" id="resLbl">RES 192</label><input id="resRng" type="range" min="96" max="320" step="8" value="192" title="Pixel-mode resolution" />
+      <label>MIND</label><div class="seg" id="segMind"><button type="button" data-v="auto" title="Twitches anytime, moods blend 55% while active, 100% idle">AUTO</button><button type="button" data-v="idle" title="Moods & twitches mostly when idle/quiet">IDLE</button><button type="button" data-v="off" title="Pure live tracking">OFF</button></div>
+    </div>
+    <div class="btns">
+      <button id="bSmeagol" type="button">SMÉAGOL <kbd>1</kbd></button>
+      <button id="bFrown" type="button">FROWN <kbd>2</kbd></button>
+      <button id="bParanoid" type="button">PARANOID <kbd>3</kbd></button>
+      <button id="bPrecious" type="button">PRECIOUS <kbd>4</kbd></button>
+      <button id="bTwitch" type="button">TWITCH <kbd>T</kbd></button>
+      <button id="bRecenter" type="button">RECENTER <kbd>R</kbd></button>
+      <button id="bMirror" type="button">MIRROR <kbd>M</kbd></button>
+      <button id="bBg" type="button">BG <kbd>B</kbd></button>
+      <button id="bMic" type="button">MIC <kbd>V</kbd></button>
+    </div>
+    <div class="foot">H HIDE · ?HUD=0 FOR OBS · SPACE TALK · GOLLUM GOLLUM</div>
+  </div>
+  <button id="pill" type="button" title="Avatar controls (H)"><span class="dot"></span><span id="pillText">BOOT</span><span id="pillMood" class="badge" data-mood="smeagol">SMEAGOL</span></button>
+</div>
+<video id="vid" playsinline muted></video>
+<script>
+(() => {
+'use strict';
+// ════════════════════════════════════════════════════════════════════════════
+//  config
+// ════════════════════════════════════════════════════════════════════════════
+const q = new URLSearchParams(location.search);
+const MP_VER = '0.10.21';
+const MP_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@' + MP_VER;
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const IN_OBS = !!window.obsstudio;
+const TAU = Math.PI * 2;
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('smeagol.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('smeagol.' + k, JSON.stringify(v)); } catch (e) {} },
+};
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = (v, list, d) => list.includes(v) ? v : d;
+const degs = s => { const a = String(s || '').split(',').map(parseFloat); return a.some(x => !isFinite(x)) ? null : [0, 1, 2].map(k => (a[k] || 0) * Math.PI / 180); };
+const MOOD_NAMES = ['smeagol', 'gollum', 'paranoid', 'precious'];
+const moodAlias = m => { m = String(m || '').toLowerCase().replace('é', 'e'); return m === 'frown' ? 'gollum' : m === 'manic' ? 'precious' : m; };
+const opt = {
+  demo: q.get('demo') === '1',
+  hud: q.get('hud') !== '0',
+  bg: q.get('bg') === 'cave' ? 'cave' : q.get('bg') === 'clear' ? 'clear' : pick(store.get('bg', 'clear'), ['clear', 'cave'], 'clear'),
+  forceClear: q.get('bg') === 'clear' || q.get('preview') === '0',
+  style: pick(q.get('style'), ['pixel', 'cartoon'], pick(store.get('style', 'pixel'), ['pixel', 'cartoon'], 'pixel')),
+  px: clamp(Math.round(parseFloat(q.get('px')) || parseFloat(store.get('px', 192)) || 192), 96, 320),
+  mind: pick(q.get('mind'), ['auto', 'idle', 'off'], pick(store.get('mind', 'auto'), ['auto', 'idle', 'off'], 'auto')),
+  mirror: q.has('mirror') ? q.get('mirror') !== '0' : store.get('mirror', true),
+  camHint: (q.get('cam') || '').toLowerCase(),
+  mic: q.get('mic'),
+  scale: clamp(parseFloat(q.get('scale')) || 1, 0.3, 2),
+  dpr: parseFloat(q.get('dpr')) || 0,
+  fps: clamp(parseFloat(q.get('fps')) || 30, 5, 60),
+  pose: q.has('pose') ? degs(q.get('pose')) : null,
+  talk: q.get('talk') === '1',
+  mood: pick(moodAlias(q.get('mood')), MOOD_NAMES, null),
+  twitch: q.get('twitch') === '1',
+  quant: q.get('quant') !== '0',
+};
+const $ = id => document.getElementById(id);
+
+// ════════════════════════════════════════════════════════════════════════════
+//  palette (cave-pallid greyish-olive skin, icy watery eyes, yellowed teeth)
+// ════════════════════════════════════════════════════════════════════════════
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const PAL = {
+  ink: '#15110d', skinHi: '#e0dbc1', skin: '#b8b296', skinMid: '#979178', skinSh: '#6c6855', skinDeep: '#45423a',
+  hollow: '#4b3a46', bruise: '#5e4352', lid: '#b9a597', lidSh: '#866f6a', lidHi: '#d3bfb1', rim: '#a6e6da', spec: '#fbf8ea',
+  vein: '#7d8ea3', lip: '#8b6f74', lipHi: '#b89c9b', mouth: '#2e0f13', mouthDeep: '#0d0405', gum: '#7c3940', tongue: '#94535b',
+  tooth: '#dccb8a', toothSh: '#9c874f', toothRot: '#8f7740', hair: '#1c1812', hairHi: '#5d5343',
+  sclera: '#ece8d9', scleraSh: '#b8a899', veinR: '#b44a4a', caruncle: '#c98a88',
+  iris0: '#f5fdff', iris1: '#cfeaf6', iris2: '#92c0da', iris3: '#5a87a5', limbal: '#18303f', pupil: '#040608', tear: '#d2f0ff',
+  earIn: '#a97c76', earDeep: '#5f4342', nostril: '#1a0e0e',
+};
+const PC = {}; for (const k in PAL) PC[k] = hex(PAL[k]);
+const SKG = { hi: hex('#c4c6a2'), base: hex('#999d7e'), mid: hex('#787c60'), sh: hex('#53583f'), deep: hex('#33372a') };   // Gollum: darker, greener
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a === undefined ? 1 : +a.toFixed(3)})`;
+const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+function skinSet(g) {
+  const t = clamp(g, 0, 1) * 0.7;
+  return { hi: mixc(PC.skinHi, SKG.hi, t), base: mixc(PC.skin, SKG.base, t), mid: mixc(PC.skinMid, SKG.mid, t),
+           sh: mixc(PC.skinSh, SKG.sh, t), deep: mixc(PC.skinDeep, SKG.deep, t) };
+}
+// pixel-mode quantisation palette
+const QPAL = (() => {
+  const L = Object.values(PC).slice();
+  const S0 = skinSet(0), S1 = skinSet(0.5), S2 = skinSet(1);
+  for (const S of [S1, S2]) for (const k of ['hi', 'base', 'mid', 'sh', 'deep']) L.push(S[k]);
+  const ramp = ['hi', 'base', 'mid', 'sh', 'deep'];
+  for (const S of [S0, S2]) for (let i = 0; i < ramp.length - 1; i++) L.push(mixc(S[ramp[i]], S[ramp[i + 1]], 0.5));
+  for (const [a, b] of [['skinSh', 'hollow'], ['skin', 'lid'], ['skinMid', 'bruise'], ['skinDeep', 'ink'], ['iris1', 'iris2'], ['sclera', 'scleraSh'],
+    ['skin', 'rim'], ['skinSh', 'rim'], ['mouth', 'gum'], ['tooth', 'toothSh'], ['lip', 'skinMid'], ['earIn', 'skin'], ['hollow', 'ink']]) L.push(mixc(PC[a], PC[b], 0.5));
+  return L.map(c => c.map(Math.round));
+})();
+
+// ════════════════════════════════════════════════════════════════════════════
+//  head geometry — stacked elliptical cross-sections: high knobby dome, sharp cheekbones,
+//  sunken cheeks, narrow weak chin (units: head ~2.1 tall, y up, z toward camera)
+// ════════════════════════════════════════════════════════════════════════════
+const PROF = {
+  Y: [1.13, 1.08, 0.98, 0.82, 0.60, 0.35, 0.12, -0.06, -0.18, -0.30, -0.42, -0.55, -0.70, -0.84, -0.94, -1.00],
+  A: [0.00, 0.28, 0.46, 0.61, 0.72, 0.75, 0.72, 0.69, 0.70, 0.62, 0.51, 0.45, 0.38, 0.28, 0.16, 0.03],
+  D: [0.00, 0.30, 0.50, 0.66, 0.76, 0.80, 0.80, 0.76, 0.72, 0.66, 0.58, 0.52, 0.45, 0.36, 0.25, 0.06],
+  C: [-0.12, -0.12, -0.12, -0.12, -0.12, -0.12, -0.10, -0.06, -0.03, 0.00, 0.03, 0.07, 0.10, 0.12, 0.13, 0.13],
+};
+const PT = (() => {
+  const out = [], n = PROF.Y.length;
+  const crv = (A, i, t) => { const p0 = A[Math.max(0, i - 1)], p1 = A[i], p2 = A[i + 1], p3 = A[Math.min(n - 1, i + 2)], t2 = t * t, t3 = t2 * t;
+    return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3); };
+  for (let i = 0; i < n - 1; i++) for (let s = 0; s < 10; s++) {
+    const t = s / 10;
+    out.push([crv(PROF.Y, i, t), Math.max(0, crv(PROF.A, i, t)), Math.max(0, crv(PROF.D, i, t)), crv(PROF.C, i, t)]);
+  }
+  out.push([PROF.Y[n - 1], PROF.A[n - 1], PROF.D[n - 1], PROF.C[n - 1]]);
+  return out;
+})();
+const LV = PT.filter((_, i) => i % 3 === 0 || i === PT.length - 1);
+function prof(y) {
+  const n = PT.length;
+  if (y >= PT[0][0]) return PT[0];
+  if (y <= PT[n - 1][0]) return PT[n - 1];
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (PT[m][0] > y) lo = m; else hi = m; }
+  const A = PT[lo], B = PT[hi], t = (A[0] - y) / (A[0] - B[0] || 1);
+  return [y, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t, A[3] + (B[3] - A[3]) * t];
+}
+function surfZ(x, y) { const p = prof(y), a = Math.max(p[1], 0.03), u = x / a; return p[3] + p[2] * Math.sqrt(Math.max(0, 1 - u * u)); }
+function scalpPt(th, y, k) { const p = prof(y); return [k * p[1] * Math.sin(th), y, p[3] + k * p[2] * Math.cos(th)]; }
+
+// rigid transforms: p' = R·(p − PIV) + PIV + T, R = Rz(roll)·Rx(pitch)·Ry(yaw); +roll = clockwise on screen
+const PIV = [0, -0.45, 0], DC = 5.5;
+const XH = { R: new Float64Array(9), tx: 0, ty: 0 }, XB = { R: new Float64Array(9), tx: 0, ty: 0 };
+function setX(X, yaw, pitch, roll, tx, ty) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll), R = X.R;
+  R[0] = cr * cy - sr * sp * sy; R[1] = sr * cp; R[2] = cr * sy + sr * sp * cy;
+  R[3] = -sr * cy - cr * sp * sy; R[4] = cr * cp; R[5] = -sr * sy + cr * sp * cy;
+  R[6] = -cp * sy; R[7] = -sp; R[8] = cp * cy;
+  X.tx = tx; X.ty = ty;
+}
+function pjnX(X, x, y, z) {                              // → normalised screen (head units, y down) + depth
+  const R = X.R, a = x - PIV[0], b = y - PIV[1], c = z - PIV[2];
+  const wx = R[0] * a + R[1] * b + R[2] * c + PIV[0] + X.tx;
+  const wy = R[3] * a + R[4] * b + R[5] * c + PIV[1] - X.ty;
+  const wz = R[6] * a + R[7] * b + R[8] * c + PIV[2];
+  const f = DC / (DC - wz);
+  return [wx * f, -wy * f, wz];
+}
+let LC = { U: 100, cx: 0, cy: 0, w: 1, h: 1, pix: false };   // current render layout (target pixels)
+function pjX(X, x, y, z) { const p = pjnX(X, x, y, z); p[0] = LC.cx + p[0] * LC.U; p[1] = LC.cy + p[1] * LC.U; return p; }
+const pj = (x, y, z) => pjX(XH, x, y, z);
+const sp = (x, y, dz) => pj(x, y, surfZ(x, y) + (dz || 0));
+// local affine frame on the head surface → maps a unit circle onto the foreshortened projected ellipse
+function surfMat(x, y, dz, rx, ry, rot, soft) {
+  const s = soft === undefined ? 1 : soft, e = 0.01, z = surfZ(x, y) + dz;
+  const dzdx = clamp((surfZ(x + e, y) - surfZ(x - e, y)) / (2 * e) * s, -3, 3), dzdy = clamp((surfZ(x, y + e) - surfZ(x, y - e)) / (2 * e) * s, -3, 3);
+  const nx = Math.hypot(1, dzdx), ny = Math.hypot(1, dzdy);
+  const c = pj(x, y, z), a = pj(x + rx / nx, y, z + dzdx * rx / nx), b = pj(x, y - ry / ny, z - dzdy * ry / ny);
+  const M = { a: a[0] - c[0], b: a[1] - c[1], c: b[0] - c[0], d: b[1] - c[1], e: c[0], f: c[1], z: c[2] };
+  if (rot) {
+    const co = Math.cos(rot), si = Math.sin(rot), A = M.a, B = M.b, C2 = M.c, D2 = M.d;
+    M.a = A * co + C2 * si; M.b = B * co + D2 * si; M.c = -A * si + C2 * co; M.d = -B * si + D2 * co;
+  }
+  return M;
+}
+const applyM = (g, M) => g.transform(M.a, M.b, M.c, M.d, M.e, M.f);
+function inM(g, M, fn) { g.save(); applyM(g, M); fn(); g.restore(); }
+function strokeM(g, M, build, style, w) { g.save(); applyM(g, M); g.beginPath(); build(); g.restore(); g.strokeStyle = style; g.lineWidth = w; g.stroke(); }
+function blob(g, M, c, a) {
+  if (a <= 0.004) return;
+  inM(g, M, () => { const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1); gr.addColorStop(0, rgba(c, a)); gr.addColorStop(1, rgba(c, 0));
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 1, 0, TAU); g.fill(); });
+}
+// Catmull-Rom through points → cubic beziers (works on ctx or Path2D)
+function crPath(g, P, closed, cont, ten) {
+  const n = P.length; if (n < 2) return;
+  const k = (ten === undefined ? 1 : ten) / 6;
+  const get = i => closed ? P[(i + n) % n] : P[Math.max(0, Math.min(n - 1, i))];
+  if (cont) g.lineTo(P[0][0], P[0][1]); else g.moveTo(P[0][0], P[0][1]);
+  const segs = closed ? n : n - 1;
+  for (let i = 0; i < segs; i++) {
+    const p0 = get(i - 1), p1 = get(i), p2 = get(i + 1), p3 = get(i + 2);
+    g.bezierCurveTo(p1[0] + (p2[0] - p0[0]) * k, p1[1] + (p2[1] - p0[1]) * k, p2[0] - (p3[0] - p1[0]) * k, p2[1] - (p3[1] - p1[1]) * k, p2[0], p2[1]);
+  }
+  if (closed) g.closePath();
+}
+function strokePts(g, P, style, w) { g.beginPath(); crPath(g, P, false); g.strokeStyle = style; g.lineWidth = w; g.stroke(); }
+const LW = m => LC.pix ? Math.max(1, Math.round(LC.U * 0.02 * m)) : Math.max(1, LC.U * 0.019 * m);
+
+// ════════════════════════════════════════════════════════════════════════════
+//  physics
+// ════════════════════════════════════════════════════════════════════════════
+function Spring(k, z, x) { this.k = k; this.c = 2 * z * Math.sqrt(k); this.x = x || 0; this.v = 0; }
+Spring.prototype.step = function (target, dt) { this.v += (this.k * (target - this.x) - this.c * this.v) * dt; this.x += this.v * dt; return this.x; };
+const POSE_KEYS = ['yaw', 'pitch', 'roll', 'tx', 'ty'];
+const mkPose = (k, z) => { const o = {}; for (const key of POSE_KEYS) o[key] = new Spring(k, z); return o; };
+const SP = {
+  head: mkPose(170, 1.0), body: mkPose(32, 1.0),
+  blinkL: new Spring(1500, 1), blinkR: new Spring(1500, 1),
+  sqL: new Spring(320, 1), sqR: new Spring(320, 1), wdL: new Spring(320, 1), wdR: new Spring(320, 1),
+  gx: new Spring(420, 1), gy: new Spring(420, 1), trackW: new Spring(30, 1), mouseW: new Spring(12, 1),
+};
+const TKS = { brIn: new Spring(260, 1), bdL: new Spring(260, 1), bdR: new Spring(260, 1), boL: new Spring(260, 1), boR: new Spring(260, 1),
+  smile: new Spring(220, 1), frown: new Spring(220, 1), snL: new Spring(260, 1), snR: new Spring(260, 1), jaw: new Spring(500, 1), puck: new Spring(220, 1) };
+const TK = { brIn: 0, bd: [0, 0], bo: [0, 0], smile: 0, frown: 0, sn: [0, 0], jaw: 0, puck: 0 };
+const pose = { yaw: 0, pitch: 0, roll: 0, tx: 0, ty: 0 }, bpose = { ...pose };
+const eyesSt = { bL: 0, bR: 0, sqL: 0, sqR: 0, wdL: 0, wdR: 0, gx: 0, gy: 0 };
+let voice = 0, micLevel = 0;
+
+// final composited face parameters (what the renderer draws)
+const F = { yaw: 0, pitch: 0, roll: 0, tx: 0, ty: 0, gx: 0, gy: 0,
+  eye: [{ hU: 0.95, hL: 0.85, b: 0, tilt: 0, pupil: 0.5, cheek: 0 }, { hU: 0.95, hL: 0.85, b: 0, tilt: 0, pupil: 0.5, cheek: 0 }],
+  browIn: [0, 0], browOut: [0, 0], furrow: 0, mouthOpen: 0.04, smile: 0, frown: 0, sneer: [0, 0], mouthW: 0, mouthShift: 0, hollow: 0.4, gollum: 0 };
+
+// ════════════════════════════════════════════════════════════════════════════
+//  drivers: idle / mouse demo / live tracking
+// ════════════════════════════════════════════════════════════════════════════
+const D = { mx: 0, my: 0, mouseAt: -1e9, talk: false, blinkStart: -1, blinkNext: 1.6, gzx: 0, gzy: 0, gzNext: 1.2, tgt: { yaw: 0, pitch: 0, roll: 0 } };
+const T = { mode: 'boot', running: false, lm: null, lmPromise: null, stream: null, token: 0, lastVid: -1, lastDet: 0,
+  faceSeen: -1e9, faceFrames: 0, base: null, label: '', explicit: false, retryTimer: 0,
+  sg: { yaw: { s: 1, a: 0 }, pitch: { s: 1, a: 0 }, gaze: { s: 1, a: 0 } },
+  raw: { yaw: 0, pitch: 0, roll: 0, fx: 0.5, fy: 0.5, gx: 0, gy: 0, bL: 0, bR: 0, sqL: 0, sqR: 0, wdL: 0, wdR: 0, jaw: 0,
+         brIn: 0, bdL: 0, bdR: 0, boL: 0, boR: 0, smL: 0, smR: 0, frL: 0, frR: 0, snL: 0, snR: 0, puck: 0 } };
+const BS_KEYS = ['brIn', 'bdL', 'bdR', 'boL', 'boR', 'smL', 'smR', 'frL', 'frR', 'snL', 'snR', 'puck'];
+
+function autoBlink(t) {
+  if (D.blinkStart < 0 && t >= D.blinkNext) D.blinkStart = t;
+  if (D.blinkStart < 0) return 0;
+  const e = (t - D.blinkStart) * 1000;
+  if (e < 0) return 0;
+  if (e < 45) return e / 45;
+  if (e < 70) return 1;
+  if (e < 160) return 1 - (e - 70) / 90;
+  D.blinkStart = -1;
+  D.blinkNext = Math.random() < 0.14 ? t + 0.11 : t + 2.6 + Math.random() * 3.8;
+  return 0;
+}
+function idleGaze(t) {
+  if (t >= D.gzNext) {
+    if (Math.random() < 0.3) { D.gzx = 0; D.gzy = 0; }
+    else { D.gzx = (Math.random() - .5) * 0.9; D.gzy = (Math.random() - .5) * 0.5; }
+    D.gzNext = t + 0.8 + Math.random() * 2.8;
+  }
+}
+// neutral-calibrated blendshape (subtract the resting face captured on recenter)
+function nbs(k) { const v = T.raw[k] || 0, b = T.base && T.base.bs ? T.base.bs[k] * 0.85 : 0; return clamp((v - b) / Math.max(0.2, 1 - b), 0, 1); }
+
+function updateDrivers(t, dt) {
+  const tr = T.raw, live = T.running && (performance.now() - T.faceSeen) < 700;
+  const trackW = SP.trackW.step(live ? 1 : 0, dt);
+  const mouseActive = (t - D.mouseAt) < 4;
+  const mouseW = SP.mouseW.step(mouseActive ? 1 : 0, dt);
+  idleGaze(t);
+  let yaw = 0.16 * Math.sin(t * 0.37) + 0.07 * Math.sin(t * 0.91 + 1.3);
+  let pitch = 0.05 * Math.sin(t * 0.53 + 0.4);
+  let roll = 0.045 * Math.sin(t * 0.29 + 2.1);
+  let gx = D.gzx, gy = D.gzy;
+  const cxs = innerWidth / 2, cys = innerHeight * 0.4, S = Math.min(innerWidth, innerHeight);
+  const mdx = clamp((D.mx - cxs) / (S * 0.55), -1, 1), mdy = clamp((D.my - cys) / (S * 0.55), -1, 1);
+  yaw += (mdx * 0.75 - yaw) * mouseW; pitch += (-mdy * 0.40 - pitch) * mouseW; roll += (-mdx * 0.10 - roll) * mouseW;
+  gx += (clamp(mdx * 1.6, -1, 1) - gx) * mouseW; gy += (clamp(mdy * 1.4, -1, 1) - gy) * mouseW;
+  const ab = autoBlink(t) * (1 - 0.92 * MD.w.precious * MD.amt);    // PRECIOUS: wide, unblinking
+  let bL = ab, bR = ab, sqL = 0, sqR = 0, wdL = 0, wdR = 0, tx = 0, ty = 0;
+  const tk = { brIn: 0, bdL: 0, bdR: 0, boL: 0, boR: 0, smile: 0, frown: 0, snL: 0, snR: 0, jaw: 0, puck: 0 };
+  const talking = D.talk || opt.talk;
+  const talk = talking ? 0.5 + 0.5 * Math.abs(Math.sin(t * 11.3) * Math.sin(t * 6.1 + 1)) : 0;
+  if (trackW > 0.001) {
+    const w = trackW, m = opt.mirror ? -1 : 1, B = T.base || tr;
+    const lyaw = clamp(m * (tr.yaw - B.yaw) * 1.1, -0.85, 0.85);
+    const lpitch = clamp((tr.pitch - B.pitch) * 1.15, -0.5, 0.5);
+    const lroll = clamp(m * (tr.roll - B.roll), -0.5, 0.5);
+    const ltx = clamp(m * (tr.fx - B.fx) * 0.5, -0.15, 0.15), lty = clamp((tr.fy - B.fy) * 0.5, -0.12, 0.12);
+    yaw += (lyaw - yaw) * w; pitch += (lpitch - pitch) * w; roll += (lroll - roll) * w; tx = ltx * w; ty = lty * w;
+    gx += (clamp(m * tr.gx, -1, 1) - gx) * w; gy += (clamp(tr.gy, -1, 1) - gy) * w;
+    const sL = opt.mirror ? 'L' : 'R', sR = opt.mirror ? 'R' : 'L';
+    bL += (tr['b' + sL] - bL) * w; bR += (tr['b' + sR] - bR) * w;
+    sqL = tr['sq' + sL] * w; sqR = tr['sq' + sR] * w; wdL = tr['wd' + sL] * w; wdR = tr['wd' + sR] * w;
+    tk.brIn = nbs('brIn') * w;
+    tk.bdL = nbs('bd' + sL) * w; tk.bdR = nbs('bd' + sR) * w;
+    tk.boL = nbs('bo' + sL) * w; tk.boR = nbs('bo' + sR) * w;
+    tk.smile = (nbs('smL') + nbs('smR')) / 2 * w; tk.frown = (nbs('frL') + nbs('frR')) / 2 * w;
+    tk.snL = nbs('sn' + sL) * w; tk.snR = nbs('sn' + sR) * w;
+    tk.jaw = tr.jaw * w; tk.puck = nbs('puck') * w;
+  }
+  if (opt.pose) { yaw = opt.pose[0]; pitch = opt.pose[1]; roll = opt.pose[2]; }
+  D.tgt.yaw = yaw; D.tgt.pitch = pitch; D.tgt.roll = roll;
+  const br = Math.sin(t * Math.PI * 2 / 4.2);
+  pitch += 0.012 * br; ty += 0.005 * br;
+  const vt = MIC.on ? Math.max(micLevel, talking ? talk : 0) : (talking ? talk : 0);
+  voice += (vt - voice) * (1 - Math.exp(-dt / (vt > voice ? 0.014 : 0.075)));
+  if (voice < 0.015 && vt === 0) voice = 0;
+  const steps = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / steps;
+  const tgt = { yaw, pitch, roll, tx, ty };
+  for (let s = 0; s < steps; s++) {
+    for (const k of POSE_KEYS) {
+      pose[k] = SP.head[k].step(tgt[k], h);
+      bpose[k] = SP.body[k].step(pose[k] * (k === 'tx' || k === 'ty' ? 0.6 : 0.25), h);
+    }
+    eyesSt.bL = SP.blinkL.step(bL, h); eyesSt.bR = SP.blinkR.step(bR, h);
+    eyesSt.sqL = SP.sqL.step(sqL, h); eyesSt.sqR = SP.sqR.step(sqR, h);
+    eyesSt.wdL = SP.wdL.step(wdL, h); eyesSt.wdR = SP.wdR.step(wdR, h);
+    eyesSt.gx = SP.gx.step(gx, h); eyesSt.gy = SP.gy.step(gy, h);
+    TK.brIn = TKS.brIn.step(tk.brIn, h);
+    TK.bd[0] = TKS.bdL.step(tk.bdL, h); TK.bd[1] = TKS.bdR.step(tk.bdR, h);
+    TK.bo[0] = TKS.boL.step(tk.boL, h); TK.bo[1] = TKS.boR.step(tk.boR, h);
+    TK.smile = TKS.smile.step(tk.smile, h); TK.frown = TKS.frown.step(tk.frown, h);
+    TK.sn[0] = TKS.snL.step(tk.snL, h); TK.sn[1] = TKS.snR.step(tk.snR, h);
+    TK.jaw = TKS.jaw.step(tk.jaw, h); TK.puck = TKS.puck.step(tk.puck, h);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  idle detector — low voice energy + low head angular velocity for ~2.5 s → idleFactor 0..1
+// ════════════════════════════════════════════════════════════════════════════
+const IDLE = { v: 0, last: 0, av: 0, py: 0, pp: 0, pr: 0, init: false };
+function updateIdle(t, dt) {
+  const g = D.tgt;
+  if (!IDLE.init) { IDLE.py = g.yaw; IDLE.pp = g.pitch; IDLE.pr = g.roll; IDLE.init = true; IDLE.last = t; }
+  const av = dt > 0 ? Math.hypot(g.yaw - IDLE.py, g.pitch - IDLE.pp, g.roll - IDLE.pr) / dt : 0;
+  IDLE.py = g.yaw; IDLE.pp = g.pitch; IDLE.pr = g.roll;
+  IDLE.av += (Math.min(av, 6) - IDLE.av) * (1 - Math.exp(-dt / 0.15));
+  if (voice > 0.10 || IDLE.av > 0.30) IDLE.last = t;
+  const target = smooth(0.4, 2.5, t - IDLE.last);
+  IDLE.v += (target - IDLE.v) * (1 - Math.exp(-dt / (target > IDLE.v ? 0.5 : 0.12)));
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  mood state machine — SMEAGOL ↔ GOLLUM ↔ PARANOID ↔ PRECIOUS
+// ════════════════════════════════════════════════════════════════════════════
+const MOOD_CFG = {
+  smeagol:  { p: 0.34, dur: [5, 9],   pupil: 0.80 },
+  gollum:   { p: 0.32, dur: [4, 8],   pupil: 0.24 },
+  paranoid: { p: 0.20, dur: [4, 7],   pupil: 0.40 },
+  precious: { p: 0.14, dur: [3.5, 6], pupil: 0.13 },
+};
+const MD = { cur: 'smeagol', next: rand(4, 9), forced: null, until: 0, amt: 0, since: 0,
+  w: { smeagol: 1, gollum: 0, paranoid: 0, precious: 0 } };
+const PAR = { dart: 0, dartT: 0, dartNext: 0, narrow: 0, mouthSide: 1, sneer: [0, 0], sneerOn: -1, sneerDur: 1, sneerSide: 0, sneerNext: 1.5 };
+function enterMood(name, t) {
+  if (name === 'paranoid' && MD.cur !== 'paranoid') { PAR.narrow = Math.random() < 0.5 ? 0 : 1; PAR.mouthSide = Math.random() < 0.5 ? -1 : 1; }
+  if (name === 'gollum' && MD.cur !== 'gollum') PAR.sneerNext = t + rand(0.6, 1.8);
+  MD.cur = name; MD.since = t;
+}
+function pickMood() {
+  let tot = 0; for (const n of MOOD_NAMES) if (n !== MD.cur) tot += MOOD_CFG[n].p;
+  let r = Math.random() * tot;
+  for (const n of MOOD_NAMES) { if (n === MD.cur) continue; r -= MOOD_CFG[n].p; if (r <= 0) return n; }
+  return 'smeagol';
+}
+function setMood(name, hold) {
+  name = moodAlias(name);
+  if (!MOOD_CFG[name]) return;
+  const t = clock();
+  enterMood(name, t);
+  MD.forced = name; MD.until = t + (hold === undefined ? 9 : hold);
+  syncMoodUi(true);
+}
+function clearMood() { MD.forced = null; MD.next = clock() + rand(2, 4); syncMoodUi(true); }
+function updateMood(t, dt) {
+  if (MD.forced && t >= MD.until) { MD.forced = null; MD.next = t + rand(...MOOD_CFG[MD.cur].dur) * 0.5; }
+  if (!MD.forced && opt.mind !== 'off' && t >= MD.next) { enterMood(pickMood(), t); MD.next = t + rand(...MOOD_CFG[MD.cur].dur); }
+  const amtT = MD.forced ? 1 : opt.mind === 'auto' ? 0.55 + 0.45 * IDLE.v : opt.mind === 'idle' ? IDLE.v : 0;
+  MD.amt += (amtT - MD.amt) * (1 - Math.exp(-dt / 0.25));
+  const k = 1 - Math.exp(-dt / 0.2);                       // ~0.6 s to settle
+  for (const n of MOOD_NAMES) MD.w[n] += ((n === MD.cur ? 1 : 0) - MD.w[n]) * k;
+}
+function updatePar(t, dt, Wgo) {
+  if (t >= PAR.dartNext) {
+    PAR.dartT = Math.random() < 0.15 ? 0 : (PAR.dartT > 0 ? -1 : 1) * rand(0.7, 1);
+    PAR.dartNext = t + rand(0.45, 1.5);
+  }
+  PAR.dart += (PAR.dartT - PAR.dart) * (1 - Math.exp(-dt / 0.045));
+  if (PAR.sneerOn < 0 && Wgo > 0.35 && t >= PAR.sneerNext) {
+    PAR.sneerOn = t; PAR.sneerDur = rand(0.7, 1.4);
+    PAR.sneerSide = Math.random() < 0.3 ? 2 : Math.random() < 0.5 ? 0 : 1;
+  }
+  let e = 0;
+  if (PAR.sneerOn >= 0) {
+    const x = (t - PAR.sneerOn) / PAR.sneerDur;
+    if (x >= 1) { PAR.sneerOn = -1; PAR.sneerNext = t + rand(1.5, 4); }
+    else e = Math.pow(Math.sin(Math.PI * x), 0.6);
+  }
+  PAR.sneer[0] = PAR.sneerSide !== 1 ? e : 0;
+  PAR.sneer[1] = PAR.sneerSide !== 0 ? e : 0;
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  crazy eye twitch — additive 2–4 pulse micro-spasm on one eye (never blocks blinks/gaze)
+// ════════════════════════════════════════════════════════════════════════════
+const TW = { next: rand(3.5, 8), on: false, manual: false, t0: 0, side: 0, n: 3, pd: 0.09, amp: 1, k: -1, dx: 0, dy: 0, v: [0, 0], pin: [0, 0], count: 0 };
+function fireTwitch(t, amp, manual) {
+  TW.on = true; TW.manual = !!manual; TW.t0 = t; TW.side = Math.random() < 0.5 ? 0 : 1;
+  TW.n = 2 + Math.floor(Math.random() * 3); TW.pd = rand(0.065, 0.11); TW.amp = amp === undefined ? 1 : amp; TW.k = -1; TW.count++;
+}
+function scheduleTwitch(t) {
+  let base = opt.twitch ? rand(1.4, 2.6) : rand(3.5, 10);
+  base *= 1 - 0.55 * MD.w.precious * MD.amt;              // PRECIOUS: twitchier
+  TW.next = t + base;
+}
+function updateTwitch(t, dt) {
+  if (!TW.on && t >= TW.next) {
+    if (opt.mind === 'off' && !opt.twitch) TW.next = t + 1;
+    else if (opt.mind === 'idle' && IDLE.v < 0.4 && !opt.twitch) TW.next = t + rand(0.8, 1.8);
+    else fireTwitch(t, 1, false);
+  }
+  const tgt = [0, 0], pin = [0, 0];
+  if (TW.on) {
+    const e = (t - TW.t0) / TW.pd;
+    if (e >= TW.n + 0.6) { TW.on = false; scheduleTwitch(t); }
+    else {
+      const k = Math.floor(e), f = e - k;
+      if (k !== TW.k) { TW.k = k; TW.dx = (Math.random() - .5) * 0.38; TW.dy = (Math.random() - .5) * 0.22; }
+      const pulse = k < TW.n ? Math.pow(Math.sin(Math.PI * f), 1.4) * (1 - 0.12 * k) : 0;
+      const hold = e < TW.n ? 0.32 : 0.32 * (1 - (e - TW.n) / 0.6);
+      const a = TW.amp * (opt.mind === 'idle' && !TW.manual && !opt.twitch ? IDLE.v : 1);
+      tgt[TW.side] = a * Math.min(1, hold + 0.68 * pulse);
+      pin[TW.side] = a * (e < TW.n ? 1 : 1 - (e - TW.n) / 0.6);
+    }
+  }
+  if (!TW.on) { TW.dx *= Math.exp(-dt / 0.05); TW.dy *= Math.exp(-dt / 0.05); }
+  for (let i = 0; i < 2; i++) {
+    TW.v[i] += (tgt[i] - TW.v[i]) * (1 - Math.exp(-dt / 0.010));
+    TW.pin[i] += (pin[i] - TW.pin[i]) * (1 - Math.exp(-dt / 0.04));
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  compose: live tracking base  +  mood offsets × blend  +  twitch (additive)
+// ════════════════════════════════════════════════════════════════════════════
+function compose(t, dt) {
+  const a = MD.amt, w = MD.w;
+  const Wsm = w.smeagol * a, Wgo = w.gollum * a, Wpa = w.paranoid * a, Wpr = w.precious * a;
+  updatePar(t, dt, Wgo);
+  const tw = TW.v, v = voice;
+  const soft = (x, m) => m * Math.tanh(x / m);          // keep extreme turns readable (features never slide off the skull)
+  F.yaw = soft(pose.yaw + PAR.dart * 0.08 * Wpa, 0.58);
+  F.pitch = soft(pose.pitch - 0.10 * Wgo - 0.03 * Wpa + 0.03 * Wsm, 0.42);            // GOLLUM hunches, glares from under the brow
+  F.roll = pose.roll + 0.07 * Wsm + 0.03 * Wpa * PAR.mouthSide;          // SMEAGOL: pleading head tilt
+  F.tx = pose.tx + Wpr * 0.007 * (Math.sin(t * 93.1) + Math.sin(t * 61.7 + 1.3));   // PRECIOUS micro-tremor
+  F.ty = pose.ty + 0.035 * Wgo + Wpr * 0.006 * (Math.sin(t * 87.3 + 0.4) + Math.sin(t * 53.9 + 2.2));
+  F.gx = clamp(eyesSt.gx + PAR.dart * 0.9 * Wpa + TW.dx, -1.25, 1.25);
+  F.gy = clamp(eyesSt.gy - 0.38 * Wgo + 0.08 * Wsm + TW.dy, -1.1, 1.1);
+  const bl = [eyesSt.bL, eyesSt.bR], sq = [eyesSt.sqL, eyesSt.sqR], wd = [eyesSt.wdL, eyesSt.wdR];
+  const wsum = Math.max(1e-3, w.smeagol + w.gollum + w.paranoid + w.precious);
+  const mp = (w.smeagol * MOOD_CFG.smeagol.pupil + w.gollum * MOOD_CFG.gollum.pupil + w.paranoid * MOOD_CFG.paranoid.pupil + w.precious * MOOD_CFG.precious.pupil) / wsum;
+  for (let i = 0; i < 2; i++) {
+    const narrow = i === PAR.narrow ? 1 : 0, E = F.eye[i];
+    const openF = 1 - 0.45 * sq[i] + 0.28 * wd[i] + 0.10 * Wsm - 0.42 * Wgo + 0.30 * Wpr + Wpa * (narrow ? -0.46 : 0.18);
+    const lowF = 1 - 0.40 * sq[i] + 0.06 * Wsm - 0.32 * Wgo + 0.12 * Wpr - Wpa * (narrow ? 0.35 : 0) - 0.30 * tw[i];
+    E.hU = 0.95 * clamp(openF, 0.12, 1.35);
+    E.hL = 0.85 * clamp(lowF, 0.18, 1.2);
+    E.b = 1 - (1 - clamp(bl[i], 0, 1)) * (1 - 0.9 * tw[i]);
+    E.tilt = clamp(0.85 * Wgo + 0.40 * Wpa - 0.45 * Wsm - 0.15 * Wpr + 0.40 * TK.bd[i] - 0.25 * TK.brIn + 0.45 * tw[i], -0.8, 1);
+    E.cheek = clamp(0.5 * sq[i] + 0.75 * tw[i] + 0.25 * TK.smile + 0.3 * Wpr, 0, 1);
+    E.pupil = clamp((0.5 + (mp - 0.5) * a) * (1 - 0.62 * TW.pin[i]) + 0.07 * v, 0.1, 0.86);
+    F.browIn[i] = clamp(TK.brIn * 1.1 - TK.bd[i] * 1.2 + 0.85 * Wsm - 1.05 * Wgo - 0.45 * Wpa + 0.35 * Wpr - 0.65 * tw[i] - 0.25 * narrow * Wpa, -1.3, 1.3);
+    F.browOut[i] = clamp(TK.bo[i] - 0.3 * TK.bd[i] + 0.10 * Wsm + 0.40 * Wgo + 0.75 * Wpr + Wpa * (narrow ? -0.3 : 0.45) - 0.35 * tw[i], -1, 1.3);
+  }
+  F.furrow = clamp(0.55 * (TK.bd[0] + TK.bd[1]) + 1.0 * Wgo + 0.55 * Wpa + 0.18 * Wpr + 0.35 * Math.max(tw[0], tw[1]), 0, 1.2);
+  const jawC = smooth(0.10, 0.55, TK.jaw) * 0.85;
+  const wob = v > 0.02 ? Math.sin(t * 9.7) * Math.sin(t * 5.3 + 1) : 0;
+  F.mouthOpen = clamp(Math.max(v * 0.95, jawC) + 0.075 + 0.03 * Wsm + 0.09 * Wpr - 0.03 * Wpa, 0, 1.1);
+  F.smile = clamp(TK.smile + 0.08 * Wsm + 0.80 * Wpr - 0.15 * Wgo, 0, 1.2);
+  F.frown = clamp(TK.frown * 1.2 + 0.20 * Wsm + 0.90 * Wgo + 0.40 * Wpa - 0.4 * Wpr, 0, 1.2);
+  F.sneer[0] = clamp(TK.sn[0] * 0.9 + PAR.sneer[0] * Wgo * 1.1 + 0.35 * Wpr, 0, 1.2);
+  F.sneer[1] = clamp(TK.sn[1] * 0.9 + PAR.sneer[1] * Wgo * 1.1 + 0.35 * Wpr, 0, 1.2);
+  F.mouthW = clamp(-0.35 * TK.puck - 0.18 * Wsm + 0.10 * Wgo - 0.22 * Wpa + 0.22 * Wpr + 0.10 * v * wob, -0.5, 0.45);
+  F.mouthShift = PAR.mouthSide * Wpa * 0.9;
+  F.hollow = clamp(0.35 + 0.55 * Wgo + 0.25 * Wpr + 0.25 * Wpa, 0, 1.2);
+  F.gollum = clamp(Wgo, 0, 1);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  secondary motion: greasy hair strands + floppy ear tips (springs in normalised screen space)
+// ════════════════════════════════════════════════════════════════════════════
+const STRANDS = [
+  { th: -0.38, y: 1.05, len: 0.52, out: 0.08, w: 1.00 },
+  { th:  0.30, y: 1.07, len: 0.40, out: 0.10, w: 0.90 },
+  { th:  0.98, y: 0.96, len: 0.64, out: 0.16, w: 1.00 },
+  { th: -1.05, y: 0.92, len: 0.72, out: 0.16, w: 1.00 },
+  { th:  1.62, y: 0.80, len: 0.56, out: 0.12, w: 0.85 },
+  { th: -1.66, y: 0.76, len: 0.50, out: 0.12, w: 0.80 },
+  { th:  2.45, y: 0.88, len: 0.74, out: 0.15, w: 0.90 },
+  { th: -2.55, y: 0.84, len: 0.68, out: 0.15, w: 0.90 },
+  { th:  0.06, y: 1.12, len: 0.20, out: 0.00, w: 0.70, up: true },
+];
+const HS = STRANDS.map(() => ({ init: false, x: 0, y: 0, vx: 0, vy: 0, r: [0, 0], a: [0, 0], rest: [0, 0], front: true }));
+const EAR_O = [[0.62, 0.24, -0.06], [0.86, 0.31, -0.15], [1.10, 0.28, -0.25], [1.42, 0.12, -0.37], [1.15, 0.03, -0.29],
+               [0.97, -0.08, -0.22], [0.84, -0.19, -0.15], [0.70, -0.15, -0.07], [0.62, -0.04, -0.03]];
+const EAR_I = [[0.70, 0.16, -0.07], [0.90, 0.21, -0.16], [1.21, 0.13, -0.30], [0.99, 0.03, -0.22], [0.82, -0.09, -0.13], [0.71, -0.04, -0.06]];
+const EAR_WO = [0, 0.25, 0.6, 1, 0.6, 0.3, 0.1, 0, 0], EAR_WI = [0, 0.3, 0.8, 0.4, 0.1, 0];
+const EP = [{ init: false, x: 0, y: 0, vx: 0, vy: 0, ox: 0, oy: 0 }, { init: false, x: 0, y: 0, vx: 0, vy: 0, ox: 0, oy: 0 }];
+function strandPts(st) {
+  const root = scalpPt(st.th, st.y, 1.0);
+  let A, Tp;
+  if (st.up) { A = [root[0] + 0.03, root[1] + 0.10, root[2] + 0.02]; Tp = [A[0] + 0.13, A[1] + 0.06, A[2] - 0.02]; }
+  else {
+    A = scalpPt(st.th, st.y - 0.20, 1.03);
+    Tp = [A[0] + Math.sin(st.th) * st.out, A[1] - st.len, A[2] + Math.cos(st.th) * st.out * 0.5];
+  }
+  return [root, A, Tp];
+}
+function spring2(o, rx, ry, k, zeta, dt, maxD) {
+  if (!o.init) { o.x = rx; o.y = ry; o.vx = 0; o.vy = 0; o.init = true; }
+  const c = 2 * zeta * Math.sqrt(k), steps = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / steps;
+  for (let s = 0; s < steps; s++) {
+    o.vx += (k * (rx - o.x) - c * o.vx) * h; o.vy += (k * (ry - o.y) - c * o.vy) * h;
+    o.x += o.vx * h; o.y += o.vy * h;
+  }
+  const dx = o.x - rx, dy = o.y - ry, d = Math.hypot(dx, dy);
+  if (d > maxD) { o.x = rx + dx / d * maxD; o.y = ry + dy / d * maxD; }
+}
+function updatePhys(t, dt) {
+  const R = XH.R;
+  for (let i = 0; i < STRANDS.length; i++) {
+    const st = STRANDS[i], hs = HS[i], [r3, a3, t3] = strandPts(st);
+    const r = pjnX(XH, r3[0], r3[1], r3[2]), a = pjnX(XH, a3[0], a3[1], a3[2]), tp = pjnX(XH, t3[0], t3[1], t3[2]);
+    const nz = R[6] * Math.sin(st.th) + R[7] * 0.25 + R[8] * Math.cos(st.th);
+    hs.front = nz > -0.1;
+    hs.r = r; hs.a = a;
+    const sway = 0.012 * Math.sin(t * 1.3 + i * 1.9) + 0.006 * Math.sin(t * 2.7 + i);
+    hs.rest = [tp[0] + sway, tp[1]];
+    spring2(hs, tp[0] + sway, tp[1], st.up ? 160 : 60, st.up ? 0.3 : 0.2, dt, 0.4);
+  }
+  for (let i = 0; i < 2; i++) {
+    const s = i ? 1 : -1, e = EP[i], tip = pjnX(XH, s * EAR_O[3][0], EAR_O[3][1], EAR_O[3][2]);
+    spring2(e, tip[0], tip[1], 220, 0.28, dt, 0.12);
+    e.ox = e.x - tip[0]; e.oy = e.y - tip[1];
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  renderer — layered 2.5D illustrated Sméagol (shared by CARTOON and PIXEL)
+// ════════════════════════════════════════════════════════════════════════════
+const cv = $('c'), ctx = cv.getContext('2d');
+const pc = document.createElement('canvas'), pctx = pc.getContext('2d', { willReadFrequently: true });
+const bgc = document.createElement('canvas'), bgx = bgc.getContext('2d');
+let bgKey = '', DPR = 1;
+const PIX = { res: 0, k: 1, w: 0, h: 0 };
+function layout(w, h, pix) {
+  const m = Math.min(w, h), U = m / 3.4 * opt.scale;
+  return { U, cx: w / 2, cy: h / 2 - 0.38 * U, w, h, pix };
+}
+const NB = 144, RB = new Float64Array(NB), RB2 = new Float64Array(NB), BC = new Float64Array(NB), BS = new Float64Array(NB);
+for (let i = 0; i < NB; i++) { BC[i] = Math.cos(i / NB * TAU); BS[i] = Math.sin(i / NB * TAU); }
+// skull silhouette = envelope of every projected cross-section ellipse, sampled by rays from the head centre
+function headPath() {
+  const C = pj(0, 0.10, -0.08), cx = C[0], cy = C[1];
+  RB.fill(-1);
+  for (let li = 0; li < LV.length; li++) {
+    const L = LV[li], y = L[0], a = Math.max(L[1], 0.004), Dd = Math.max(L[2], 0.004), c = L[3];
+    const O = pj(0, y, c), A = pj(a, y, c), B = pj(0, y, c + Dd);
+    const Ax = A[0] - O[0], Ay = A[1] - O[1], Bx = B[0] - O[0], By = B[1] - O[1], ox = O[0] - cx, oy = O[1] - cy;
+    for (let i = 0; i < NB; i++) {
+      const dx = BC[i], dy = BS[i];
+      const k = ox * dy - oy * dx, aa = Ax * dy - Ay * dx, bb = Bx * dy - By * dx, R = Math.hypot(aa, bb);
+      if (R < 1e-9 || R < Math.abs(k)) continue;
+      const p0 = Math.atan2(bb, aa), del = Math.acos(clamp(-k / R, -1, 1));
+      for (let s = -1; s <= 1; s += 2) {
+        const ph = p0 + s * del, cp = Math.cos(ph), sn = Math.sin(ph);
+        const dist = (ox + Ax * cp + Bx * sn) * dx + (oy + Ay * cp + By * sn) * dy;
+        if (dist > RB[i]) RB[i] = dist;
+      }
+    }
+  }
+  for (let i = 0; i < NB; i++) if (RB[i] < 0) RB[i] = Math.max(RB[(i + NB - 1) % NB], RB[(i + 1) % NB], LC.U * 0.3);
+  // slightly knobby cranium
+  for (let i = 0; i < NB; i++) {
+    const up = -BS[i];
+    if (up > 0.15) { const th = i / NB * TAU - F.roll; RB[i] += LC.U * 0.011 * (up - 0.15) * (Math.sin(th * 7 + 0.6) + 0.6 * Math.sin(th * 11 + 2.1)); }
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < NB; i++) RB2[i] = (RB[(i + NB - 1) % NB] + 2 * RB[i] + RB[(i + 1) % NB]) / 4;
+    RB.set(RB2);
+  }
+  const p = new Path2D();
+  const X = i => cx + BC[(i + NB) % NB] * RB[(i + NB) % NB], Y = i => cy + BS[(i + NB) % NB] * RB[(i + NB) % NB];
+  p.moveTo((X(0) + X(1)) / 2, (Y(0) + Y(1)) / 2);
+  for (let i = 1; i <= NB; i++) p.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
+  p.closePath();
+  return p;
+}
+function evenFill(g, base, dx, dy, style) {
+  const p = new Path2D(); p.rect(-20, -20, LC.w + 40, LC.h + 40);
+  p.addPath(base, new DOMMatrix([1, 0, 0, 1, dx, dy]));
+  g.fillStyle = style; g.fill(p, 'evenodd');
+}
+
+function drawScene(g, L, t) {
+  LC = L;
+  const SK = skinSet(F.gollum);
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  drawBody(g, SK);
+  const earZ = [-1, 1].map(s => pjnX(XH, s * 0.64, 0.10, -0.05)[2]);
+  drawHair(g, false);
+  for (let i = 0; i < 2; i++) if (earZ[i] <= 0.06) drawEar(g, i ? 1 : -1, SK, false);
+  const hp = headPath();
+  drawHead(g, hp, SK, t);
+  drawNose(g, SK);
+  drawHair(g, true);
+  for (let i = 0; i < 2; i++) if (earZ[i] > 0.06) drawEar(g, i ? 1 : -1, SK, true);
+}
+
+// ── body: scrawny sinewy neck, bony collarbones, rib hints
+function drawBody(g, SK) {
+  const H = (x, y, z) => pjX(XH, x, y, z), B = (x, y, z) => pjX(XB, x * 0.88, y + 0.2, z);
+  const left = [H(-0.20, -0.66, -0.06), B(-0.18, -1.02, -0.08), B(-0.22, -1.30, -0.10), B(-0.42, -1.50, -0.14), B(-0.76, -1.64, -0.18),
+                B(-1.00, -1.79, -0.20), B(-1.10, -2.05, -0.20), B(-1.15, -2.60, -0.20), B(-1.17, -3.80, -0.20)];
+  const right = [H(0.20, -0.66, -0.06), B(0.18, -1.02, -0.08), B(0.22, -1.30, -0.10), B(0.42, -1.50, -0.14), B(0.76, -1.64, -0.18),
+                 B(1.00, -1.79, -0.20), B(1.10, -2.05, -0.20), B(1.15, -2.60, -0.20), B(1.17, -3.80, -0.20)];
+  const pts = left.concat(right.reverse());
+  const bp = new Path2D(); crPath(bp, pts, true, false, 0.9);
+  const top = B(0, -1.0, 0), bot = B(0, -2.8, 0), U = LC.U;
+  const gr = g.createLinearGradient(top[0], top[1], bot[0], bot[1]);
+  gr.addColorStop(0, rgba(SK.mid)); gr.addColorStop(0.3, rgba(SK.base)); gr.addColorStop(1, rgba(SK.sh));
+  g.fillStyle = gr; g.fill(bp);
+  g.save(); g.clip(bp);
+  evenFill(g, bp, -0.16 * U, -0.10 * U, rgba(SK.sh, 0.5));
+  // shadow cast by the jaw/skull onto the neck
+  const ns = B(0, -0.98, 0);
+  g.save(); g.translate(ns[0], ns[1]); g.scale(1, 0.5);
+  const ng = g.createRadialGradient(0, 0, 0, 0, 0, 0.55 * U); ng.addColorStop(0, rgba(SK.deep, 0.75)); ng.addColorStop(1, rgba(SK.deep, 0));
+  g.fillStyle = ng; g.beginPath(); g.arc(0, 0, 0.55 * U, 0, TAU); g.fill(); g.restore();
+  // tendons (sternocleidomastoid V)
+  for (const s of [-1, 1]) {
+    strokePts(g, [B(s * 0.17, -1.00, 0), B(s * 0.11, -1.32, 0), B(s * 0.05, -1.58, 0)], rgba(SK.deep, 0.5), LW(1.0));
+    strokePts(g, [B(s * 0.13, -1.02, 0), B(s * 0.08, -1.32, 0), B(s * 0.03, -1.55, 0)], rgba(SK.hi, 0.35), LW(0.8));
+  }
+  // Adam's apple + sternal notch
+  const aa = B(0, -1.17, 0);
+  g.strokeStyle = rgba(SK.hi, 0.55); g.lineWidth = LW(0.9); g.beginPath(); g.arc(aa[0], aa[1], 0.035 * U, Math.PI * 1.1, Math.PI * 1.9); g.stroke();
+  g.strokeStyle = rgba(SK.deep, 0.5); g.beginPath(); g.arc(aa[0], aa[1] + 0.01 * U, 0.035 * U, Math.PI * 0.15, Math.PI * 0.85); g.stroke();
+  const sn = B(0, -1.62, 0);
+  g.save(); g.translate(sn[0], sn[1]); g.scale(1, 0.6);
+  const sg = g.createRadialGradient(0, 0, 0, 0, 0, 0.09 * U); sg.addColorStop(0, rgba(SK.deep, 0.8)); sg.addColorStop(1, rgba(SK.deep, 0));
+  g.fillStyle = sg; g.beginPath(); g.arc(0, 0, 0.09 * U, 0, TAU); g.fill(); g.restore();
+  // collarbones
+  for (const s of [-1, 1]) {
+    strokePts(g, [B(s * 0.07, -1.69, 0), B(s * 0.35, -1.71, 0), B(s * 0.62, -1.68, 0), B(s * 0.88, -1.76, 0)], rgba(SK.deep, 0.55), LW(1.5));
+    strokePts(g, [B(s * 0.07, -1.63, 0), B(s * 0.35, -1.645, 0), B(s * 0.62, -1.62, 0), B(s * 0.86, -1.70, 0)], rgba(SK.hi, 0.6), LW(1.3));
+  }
+  // ribs + sternum
+  for (let r = 0; r < 3; r++) for (const s of [-1, 1])
+    strokePts(g, [B(s * 0.18, -2.00 - r * 0.17, 0), B(s * 0.45, -2.06 - r * 0.17, 0), B(s * 0.72, -2.18 - r * 0.17, 0)], rgba(SK.deep, 0.3), LW(0.9));
+  strokePts(g, [B(0, -1.72, 0), B(0, -2.1, 0), B(0, -2.5, 0)], rgba(SK.deep, 0.25), LW(0.9));
+  evenFill(g, bp, -0.035 * U, 0, rgba(PC.rim, 0.38));
+  g.restore();
+  g.strokeStyle = PAL.ink; g.lineWidth = LW(1.8); g.stroke(bp);
+}
+
+// ── pointed, drooping cave ears (real 3D points → yaw parallax; far ear tucks behind the skull)
+function drawEar(g, s, SK, front) {
+  const i = s < 0 ? 0 : 1, e = EP[i], U = LC.U;
+  const map = (p, w) => { const q = pj(s * p[0], p[1], p[2]); q[0] += e.ox * U * w; q[1] += e.oy * U * w; return q; };
+  const O = EAR_O.map((p, k) => map(p, EAR_WO[k])), I = EAR_I.map((p, k) => map(p, EAR_WI[k]));
+  const ep = new Path2D();
+  crPath(ep, O.slice(0, 4), false);
+  crPath(ep, O.slice(3).concat([O[0]]), false, true);
+  ep.closePath();
+  const gr = g.createLinearGradient(O[0][0], O[0][1], O[3][0], O[3][1]);
+  gr.addColorStop(0, rgba(SK.mid)); gr.addColorStop(0.45, rgba(SK.base)); gr.addColorStop(1, rgba(mixc(SK.base, PC.earIn, 0.45)));
+  g.fillStyle = gr; g.fill(ep);
+  g.save(); g.clip(ep);
+  evenFill(g, ep, -0.06 * U, -0.07 * U, rgba(SK.sh, 0.55));
+  // inner ear: thin, back-lit, pinkish
+  const ip = new Path2D(); crPath(ip, I, true);
+  const ig = g.createLinearGradient(I[0][0], I[0][1], I[2][0], I[2][1]);
+  ig.addColorStop(0, PAL.earDeep); ig.addColorStop(0.55, PAL.earIn); ig.addColorStop(1, rgba(mixc(PC.earIn, SK.base, 0.4)));
+  g.fillStyle = ig; g.fill(ip);
+  g.strokeStyle = rgba(PC.ink, 0.45); g.lineWidth = LW(0.8); g.stroke(ip);
+  // antihelix fold
+  const f0 = I[0], f1 = I[1], f2 = I[2];
+  strokePts(g, [[lerp(f0[0], I[4][0], 0.5), lerp(f0[1], I[4][1], 0.5)], [lerp(f1[0], I[3][0], 0.45), lerp(f1[1], I[3][1], 0.45)], [lerp(f2[0], I[3][0], 0.35), lerp(f2[1], I[3][1], 0.35)]], rgba(SK.hi, 0.5), LW(0.9));
+  // helix rim highlight
+  strokePts(g, O.slice(0, 4).map(p => [p[0], p[1] + 0.012 * U]), rgba(SK.hi, 0.55), LW(0.9));
+  if (!front && Math.abs(F.yaw) > 0.15) { g.fillStyle = rgba(PC.ink, clamp((Math.abs(F.yaw) - 0.15) * 0.35, 0, 0.22)); g.fill(ep); }
+  g.restore();
+  g.strokeStyle = PAL.ink; g.lineWidth = LW(1.6); g.stroke(ep);
+}
+
+// ── 6–9 thin greasy strands with spring sway
+function drawHair(g, front) {
+  const U = LC.U, cx = LC.cx, cy = LC.cy;
+  for (let i = 0; i < STRANDS.length; i++) {
+    const st = STRANDS[i], hs = HS[i];
+    if (hs.front !== front || !hs.init) continue;
+    const P0 = hs.r, P1 = hs.a, P3 = [hs.x, hs.y];
+    const P2 = [P1[0] + (P3[0] - P1[0]) * 0.3 + (P1[0] - P0[0]) * 0.5, P1[1] + (P3[1] - P1[1]) * 0.45 + (P1[1] - P0[1]) * 0.3];
+    const N = 12, pts = [];
+    for (let k = 0; k <= N; k++) {
+      const u = k / N, a = (1 - u) ** 3, b = 3 * (1 - u) ** 2 * u, c = 3 * (1 - u) * u * u, d = u ** 3;
+      let x = a * P0[0] + b * P1[0] + c * P2[0] + d * P3[0], y = a * P0[1] + b * P1[1] + c * P2[1] + d * P3[1];
+      x += 0.018 * Math.sin(u * 6 + i * 1.7) * u;
+      pts.push([cx + x * U, cy + y * U]);
+    }
+    const w0 = st.w * 0.030 * U, w1 = 0.006 * U;
+    for (let k = 0; k < N; k++) {
+      const u = k / N;
+      g.strokeStyle = PAL.hair; g.lineWidth = LC.pix ? Math.max(1, Math.round(lerp(w0, w1, u))) : Math.max(0.8, lerp(w0, w1, u));
+      g.beginPath(); g.moveTo(pts[k][0], pts[k][1]); g.lineTo(pts[k + 1][0], pts[k + 1][1]); g.stroke();
+    }
+    if (!LC.pix) {
+      g.strokeStyle = rgba(PC.hairHi, 0.7); g.lineWidth = Math.max(0.6, w0 * 0.3);
+      g.beginPath(); g.moveTo(pts[1][0] - w0 * 0.2, pts[1][1]);
+      for (let k = 2; k < N * 0.6; k++) g.lineTo(pts[k][0] - w0 * 0.2, pts[k][1]);
+      g.stroke();
+    }
+  }
+}
+
+// ── the head: base fill, cel shading, rim light, gaunt hollows, clammy highlights, all features, ink outline
+function drawHead(g, hp, SK, t) {
+  const U = LC.U;
+  const Lc = pj(-0.28, 0.58, 0.6);
+  const gr = g.createRadialGradient(Lc[0], Lc[1], 0.05 * U, Lc[0], Lc[1], 1.75 * U);
+  gr.addColorStop(0, rgba(SK.hi)); gr.addColorStop(0.42, rgba(SK.base)); gr.addColorStop(1, rgba(SK.mid));
+  g.fillStyle = gr; g.fill(hp);
+  g.save(); g.clip(hp);
+  evenFill(g, hp, -0.17 * U, -0.12 * U, rgba(SK.sh, 0.55));     // cel core shadow
+  evenFill(g, hp, -0.07 * U, -0.05 * U, rgba(SK.deep, 0.32));   // occlusion edge
+  // temples + sunken cheeks + cheekbones
+  for (const s of [-1, 1]) {
+    blob(g, surfMat(s * 0.60, 0.24, 0, 0.16, 0.24, 0, 0.6), SK.deep, 0.32 + 0.1 * F.gollum);
+    blob(g, surfMat(s * 0.47, -0.42, 0, 0.21, 0.17, 0, 0.6), SK.deep, 0.42 + 0.15 * F.gollum);
+    g.beginPath();
+    crPath(g, [sp(s * 0.30, -0.30), sp(s * 0.47, -0.285), sp(s * 0.63, -0.23)], false);
+    crPath(g, [sp(s * 0.62, -0.40), sp(s * 0.49, -0.52), sp(s * 0.34, -0.45)], false, true);
+    g.closePath(); g.fillStyle = rgba(SK.sh, 0.38); g.fill();
+    strokePts(g, [sp(s * 0.29, -0.29), sp(s * 0.46, -0.275), sp(s * 0.63, -0.22)], rgba(SK.deep, 0.45), LW(0.9));
+    blob(g, surfMat(s * 0.50, -0.17, 0.01, 0.17, 0.07, s * 0.25, 0.6), PC.spec, s < 0 ? 0.42 : 0.22);
+  }
+  // clammy dome highlights + knobs
+  blob(g, surfMat(-0.22, 0.78, 0.02, 0.38, 0.26, 0, 0.5), PC.spec, 0.32);
+  inM(g, surfMat(-0.25, 0.85, 0.03, 0.11, 0.05, -0.5, 0.5), () => { g.fillStyle = rgba(PC.spec, 0.85); g.beginPath(); g.arc(0, 0, 1, 0, TAU); g.fill(); });
+  inM(g, surfMat(-0.06, 0.99, 0.03, 0.045, 0.026, -0.3, 0.5), () => { g.fillStyle = rgba(PC.spec, 0.7); g.beginPath(); g.arc(0, 0, 1, 0, TAU); g.fill(); });
+  for (const [kx, ky] of [[0.26, 0.90], [-0.44, 0.60], [0.38, 0.60], [-0.12, 0.66]]) {
+    const M = surfMat(kx, ky, 0.02, 0.07, 0.05, 0, 0.5);
+    strokeM(g, M, () => g.arc(0, 0, 1, Math.PI * 1.1, Math.PI * 1.9), rgba(SK.hi, 0.5), LW(0.8));
+    strokeM(g, M, () => g.arc(0, 0.15, 1, Math.PI * 0.15, Math.PI * 0.85), rgba(SK.sh, 0.32), LW(0.8));
+  }
+  // veins
+  for (const V of [[[0.50, 0.50], [0.57, 0.38], [0.54, 0.26], [0.60, 0.14]], [[-0.52, 0.46], [-0.58, 0.35], [-0.55, 0.22]], [[-0.16, 0.97], [-0.09, 0.84], [-0.13, 0.71], [-0.08, 0.62]]])
+    strokePts(g, V.map(p => sp(p[0], p[1], 0.005)), rgba(PC.vein, 0.26), LW(0.8));
+  // forehead creases (deepen with raised brows / Gollum strain) + glabella furrow
+  const raise = clamp((F.browIn[0] + F.browIn[1]) * 0.5, -1.3, 1.3), fu = F.furrow;
+  const kc = clamp(0.2 + 0.45 * Math.max(0, raise) + 0.15 * F.gollum, 0, 0.85);
+  for (let r = 0; r < 3; r++) {
+    const span = 0.30 - r * 0.035, P = [], Q = [];
+    for (let k = 0; k <= 6; k++) {
+      const x = -span + 2 * span * k / 6, e = 1 - (x / span) ** 2;
+      const y = 0.40 + r * 0.095 + 0.03 * Math.max(0, raise) + 0.022 * Math.sin(x * 9 + r * 1.7) + 0.035 * e * Math.max(0, raise) - 0.025 * e * fu;
+      P.push(sp(x, y, 0.004)); Q.push(sp(x, y - 0.02, 0.004));
+    }
+    strokePts(g, Q, rgba(SK.hi, kc * 0.7), LW(0.75));
+    strokePts(g, P, rgba(SK.deep, kc), LW(0.8));
+  }
+  if (fu > 0.05) {
+    for (const s of [-1, 1]) strokePts(g, [sp(s * 0.045, 0.34), sp(s * 0.03, 0.25), sp(s * 0.045, 0.16)], rgba(SK.deep, 0.75 * clamp(fu, 0, 1)), LW(0.9));
+    strokePts(g, [sp(-0.07, 0.07), sp(0, 0.085), sp(0.07, 0.07)], rgba(SK.deep, 0.5 * clamp(fu, 0, 1)), LW(0.8));
+  }
+  // eyes (bruised sockets → lids → wet eyeballs), brows, mouth
+  for (const s of [-1, 1]) drawSocket(g, s);
+  for (const s of [-1, 1]) drawEye(g, s, SK);
+  for (const s of [-1, 1]) drawBrow(g, s, SK);
+  drawMouth(g, SK, t);
+  evenFill(g, hp, -0.035 * U, 0.0, rgba(PC.rim, 0.5));          // cool cave rim light
+  g.restore();
+  g.strokeStyle = PAL.ink; g.lineWidth = LW(1.8); g.stroke(hp);
+}
+
+const EYE_X = 0.325, EYE_Y = -0.05, EYE_RX = 0.272, EYE_RY = 0.252;
+const eyeM = s => surfMat(s * EYE_X, EYE_Y, 0.035, EYE_RX, EYE_RY, 0, 0.55);
+function drawSocket(g, s) {
+  const M = eyeM(s), k = 0.55 + 0.45 * F.hollow;
+  inM(g, M, () => {
+    const gr = g.createRadialGradient(0, 0.32, 0.1, 0, 0.3, 1.8);
+    gr.addColorStop(0, rgba(PC.bruise, 0.75 * k)); gr.addColorStop(0.55, rgba(PC.hollow, 0.45 * k)); gr.addColorStop(1, rgba(PC.hollow, 0));
+    g.fillStyle = gr; g.beginPath(); g.ellipse(0, 0.3, 1.8, 1.8, 0, 0, TAU); g.fill();
+  });
+}
+// ── HUGE luminous watery eyes
+function drawEye(g, s, SK) {
+  const i = s < 0 ? 0 : 1, E = F.eye[i], M = eyeM(s);
+  if (Math.abs(M.a * M.d - M.b * M.c) < 1e-3) return;
+  const inner = -s, xi = inner, xo = -inner, y0 = 0.10;
+  const hUi0 = E.hU * (1 - 0.55 * E.tilt), hUo0 = E.hU * (1 + 0.20 * E.tilt);
+  const hLi = E.hL * (1 - 0.25 * E.cheek), hLo = E.hL * (1 - 0.40 * E.cheek);
+  const b = clamp(E.b, 0, 1);
+  const hUi = lerp(hUi0, -hLi * 0.97, b), hUo = lerp(hUo0, -hLo * 0.97, b);
+  const up = () => { g.moveTo(xo, y0 - 0.03); g.bezierCurveTo(xo * 0.6, y0 - 1.33 * hUo, xi * 0.6, y0 - 1.33 * hUi, xi, y0 + 0.04); };
+  const lo = cont => { if (!cont) g.moveTo(xi, y0 + 0.04); g.bezierCurveTo(xi * 0.6, y0 + 1.33 * hLi, xo * 0.6, y0 + 1.33 * hLo, xo, y0 - 0.03); };
+  const hk = 0.55 + 0.45 * F.hollow;
+  // fleshy eyelid globe (bulbous)
+  inM(g, M, () => {
+    const gr = g.createRadialGradient(0, 0.25, 0.2, 0, 0.1, 1.2);
+    gr.addColorStop(0, rgba(mixc(PC.lid, SK.base, 0.3))); gr.addColorStop(0.78, rgba(mixc(PC.lidSh, SK.mid, 0.3))); gr.addColorStop(1, rgba(PC.lidSh, 0));
+    g.fillStyle = gr; g.beginPath(); g.ellipse(0, 0.08, 1.2, 1.18, 0, 0, TAU); g.fill();
+  });
+  // eyeball inside the lid opening
+  g.save(); applyM(g, M);
+  g.beginPath(); up(); lo(true); g.closePath(); g.clip();
+  const sg = g.createRadialGradient(0, 0.2, 0.1, 0, 0.1, 1.15);
+  sg.addColorStop(0, '#f6f3ea'); sg.addColorStop(0.6, PAL.sclera); sg.addColorStop(1, PAL.scleraSh);
+  g.fillStyle = sg; g.fillRect(-1.3, -1.4, 2.6, 2.8);
+  if (!LC.pix) {
+    g.strokeStyle = rgba(PC.veinR, 0.35); g.lineWidth = 0.025;
+    for (const [ex, ey, tx2, ty2] of [[0.97, 0.04, 0.62, 0.0], [0.95, 0.24, 0.66, 0.30], [-0.92, 0.14, -0.68, 0.10]]) {
+      const sx = ex * xo, tx3 = tx2 * xo;
+      g.beginPath(); g.moveTo(sx, ey); g.quadraticCurveTo((sx + tx3) / 2, (ey + ty2) / 2 - 0.07, tx3, ty2); g.stroke();
+    }
+  }
+  g.fillStyle = PAL.caruncle; g.beginPath(); g.ellipse(xi * 0.9, 0.1, 0.13, 0.09, 0, 0, TAU); g.fill();
+  // iris
+  const ix = clamp(F.gx, -1.25, 1.25) * 0.40, iy = 0.08 + clamp(F.gy, -1.1, 1.1) * 0.30, ir = 0.56, pr = ir * E.pupil;
+  const ig = g.createRadialGradient(ix - 0.05, iy + 0.1, 0.02, ix, iy, ir);
+  ig.addColorStop(0, PAL.iris0); ig.addColorStop(0.36, PAL.iris1); ig.addColorStop(0.72, PAL.iris2); ig.addColorStop(0.9, PAL.iris3); ig.addColorStop(1, PAL.limbal);
+  g.fillStyle = ig; g.beginPath(); g.arc(ix, iy, ir, 0, TAU); g.fill();
+  if (!LC.pix) {
+    g.lineWidth = 0.025;
+    for (let k = 0; k < 18; k++) {
+      const an = k / 18 * TAU + 0.1, c = Math.cos(an), sn = Math.sin(an);
+      g.strokeStyle = k % 2 ? 'rgba(255,255,255,0.22)' : 'rgba(25,55,75,0.25)';
+      g.beginPath(); g.moveTo(ix + c * (pr + 0.04), iy + sn * (pr + 0.04)); g.lineTo(ix + c * ir * 0.86, iy + sn * ir * 0.86); g.stroke();
+    }
+  }
+  g.strokeStyle = PAL.limbal; g.lineWidth = 0.08; g.beginPath(); g.arc(ix, iy, ir - 0.04, 0, TAU); g.stroke();
+  const pg = g.createRadialGradient(ix, iy, pr * 0.6, ix, iy, pr * 1.12);
+  pg.addColorStop(0, PAL.pupil); pg.addColorStop(1, 'rgba(4,6,8,0)');
+  g.fillStyle = pg; g.beginPath(); g.arc(ix, iy, pr * 1.12, 0, TAU); g.fill();
+  // upper-lid shadow on the eyeball (heavier under a Gollum brow)
+  const yTop = y0 - 0.75 * 1.33 * (hUi + hUo) / 2;
+  const lg = g.createLinearGradient(0, yTop, 0, yTop + 0.6);
+  lg.addColorStop(0, `rgba(38,22,28,${(0.55 + 0.3 * clamp(F.furrow, 0, 1)).toFixed(3)})`); lg.addColorStop(1, 'rgba(38,22,28,0)');
+  g.fillStyle = lg; g.fillRect(-1.3, yTop - 0.2, 2.6, 1);
+  // wet double catchlights + sheen + tear meniscus
+  const hx = -0.26 + F.gx * 0.10, hy = -0.20 + F.gy * 0.06;
+  g.fillStyle = 'rgba(255,255,255,0.96)'; g.beginPath(); g.ellipse(hx, hy, 0.2, 0.155, -0.6, 0, TAU); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.86)'; g.beginPath(); g.arc(0.24 + F.gx * 0.10, 0.32 + F.gy * 0.06, 0.075, 0, TAU); g.fill();
+  g.strokeStyle = rgba(PC.tear, 0.35); g.lineWidth = 0.07; g.beginPath(); g.arc(0, 0.1, 0.84, 0.22 * Math.PI, 0.78 * Math.PI); g.stroke();
+  g.strokeStyle = rgba(PC.tear, 0.75); g.lineWidth = 0.08;
+  g.beginPath(); g.moveTo(xi, y0 - 0.03); g.bezierCurveTo(xi * 0.6, y0 + 1.33 * hLi - 0.08, xo * 0.6, y0 + 1.33 * hLo - 0.08, xo, y0 - 0.08); g.stroke();
+  g.restore();
+  // lid crease, lower lid rim, lash line, heavy bags
+  strokeM(g, M, () => { g.moveTo(xo * 0.97, y0 - 0.16); g.bezierCurveTo(xo * 0.6, y0 - 1.33 * (Math.max(hUo0, 0.3) + 0.24), xi * 0.6, y0 - 1.33 * (Math.max(hUi0, 0.3) + 0.22), xi * 0.93, y0 - 0.12); }, rgba(PC.ink, 0.5), LW(0.8));
+  strokeM(g, M, () => { g.moveTo(xi * 0.95, y0 + 0.13); g.bezierCurveTo(xi * 0.6, y0 + 1.33 * hLi + 0.11, xo * 0.6, y0 + 1.33 * hLo + 0.11, xo * 0.96, y0 + 0.07); }, rgba(PC.lidHi, 0.7), LW(0.9));
+  strokeM(g, M, () => lo(false), rgba(PC.ink, 0.82), LW(0.85));
+  strokeM(g, M, up, PAL.ink, LW(1.55));
+  const bagY = y0 + Math.max(hLi, hLo) + 0.42 - 0.22 * E.cheek;
+  strokeM(g, M, () => { g.moveTo(xo * 0.92, y0 + 0.42); g.quadraticCurveTo(0, bagY + 0.38 + 0.12 * F.hollow, xi * 0.85, y0 + 0.38); }, rgba(PC.hollow, 0.62 * hk), LW(0.9));
+  strokeM(g, M, () => { g.moveTo(xo * 0.75, y0 + 0.78); g.quadraticCurveTo(0, bagY + 0.72 + 0.12 * F.hollow, xi * 0.62, y0 + 0.72); }, rgba(PC.hollow, 0.36 * hk), LW(0.8));
+}
+// ── heavy brow ridges (Sméagol has ridges + a few stray hairs, not real eyebrows)
+function drawBrow(g, s, SK) {
+  const i = s < 0 ? 0 : 1, bi = F.browIn[i], bo = F.browOut[i], fu = clamp(F.furrow, 0, 1.2);
+  const yIn = 0.262 + 0.12 * bi - 0.025 * fu, yOut = 0.245 + 0.075 * bo + 0.01 * fu, yMid = (yIn + yOut) / 2 + 0.055;
+  const P2 = [[s * 0.085, yIn], [s * 0.20, yIn * 0.6 + yMid * 0.4 + 0.02], [s * 0.34, yMid], [s * 0.48, (yMid + yOut) / 2 + 0.005], [s * 0.62, yOut]];
+  const P = P2.map(([x, y]) => sp(x, y, 0.035));
+  const drop = 0.07 + 0.08 * fu + 0.03 * Math.max(0, -bi);
+  const Q = P2.map(([x, y]) => sp(x * 0.97, y - drop, 0.03)).reverse();
+  const m0 = P[2], m1 = Q[2];
+  const gr = g.createLinearGradient(m0[0], m0[1], m1[0], m1[1]);
+  gr.addColorStop(0, rgba(SK.deep, 0.5 + 0.3 * Math.min(1, fu))); gr.addColorStop(1, rgba(SK.deep, 0));
+  g.beginPath(); crPath(g, P, false); crPath(g, Q, false, true); g.closePath(); g.fillStyle = gr; g.fill();
+  strokePts(g, P2.map(([x, y]) => sp(x, y + 0.035, 0.04)), rgba(SK.hi, 0.6), LW(1.0));
+  strokePts(g, P, rgba(PC.ink, 0.72), LW(1.2));
+  strokePts(g, P.slice(0, 3), rgba(PC.ink, 0.8), LW(1.75));
+  for (let k = 0; k < 6; k++) {
+    const u = 0.08 + k * 0.16, j = Math.min(3, Math.floor(u * 4)), f = u * 4 - j;
+    const x = lerp(P2[j][0], P2[j + 1][0], f), y = lerp(P2[j][1], P2[j + 1][1], f);
+    const a0 = sp(x, y + 0.004, 0.04), a1 = sp(x + s * 0.03, y + 0.022 + 0.008 * (k % 2), 0.04);
+    g.strokeStyle = rgba(PC.hair, 0.85); g.lineWidth = LW(0.6); g.beginPath(); g.moveTo(a0[0], a0[1]); g.lineTo(a1[0], a1[1]); g.stroke();
+  }
+}
+
+// ── thin lips → dark cavern, ~6 crooked yellowed teeth with missing-tooth gaps, tongue
+const UT = [{ u: -0.70, w: 0.050, h: 0.045, tl: -0.30 }, { u: -0.44, w: 0.062, h: 0.078, tl: 0.15 }, { u: -0.20, w: 0.058, h: 0.060, tl: -0.12 },
+            { u: 0.20, w: 0.070, h: 0.090, tl: 0.25 }, { u: 0.46, w: 0.052, h: 0.058, tl: -0.20, rot: true }, { u: 0.70, w: 0.044, h: 0.040, tl: 0.10 }];
+const LT = [{ u: -0.55, w: 0.050, h: 0.050, tl: 0.20 }, { u: -0.08, w: 0.055, h: 0.062, tl: -0.18, rot: true }, { u: 0.33, w: 0.050, h: 0.048, tl: 0.12 }];
+const bump = (u, c) => Math.max(0, 1 - ((u - c) / 0.5) ** 2);
+function drawMouth(g, SK, t) {
+  const mw = 0.30 * (1 + F.mouthW), y0 = -0.585, sh = F.mouthShift * 0.05;
+  const corner = F.smile * 0.075 - F.frown * 0.085, op = clamp(F.mouthOpen, 0, 1.1);
+  const yu = u => { const uu = 1 - u * u; return y0 + 0.008 * uu + corner * u * u + op * 0.045 * uu + F.frown * 0.018 * uu + 0.08 * Math.pow(uu, 0.4) * (F.sneer[0] * bump(u, -0.42) + F.sneer[1] * bump(u, 0.42)); };
+  const yl = u => { const uu = 1 - u * u; return y0 - 0.008 * uu + corner * u * u - op * 0.21 * Math.pow(uu, 0.8) + F.frown * 0.012 * uu - F.smile * 0.03 * uu; };
+  const mp = (x, y, dz) => sp(x, y, 0.03 + (dz || 0));
+  const N = 13, U = [], Lo = [];
+  for (let k = 0; k < N; k++) { const u = -1 + 2 * k / (N - 1), x = u * mw + sh; U.push(mp(x, Math.max(yu(u), yl(u) + 0.004))); Lo.push(mp(x, yl(u))); }
+  const cav = new Path2D(); crPath(cav, U, false); crPath(cav, Lo.slice().reverse(), false, true); cav.closePath();
+  const c0 = mp(sh, y0 - op * 0.1);
+  const cg = g.createRadialGradient(c0[0], c0[1], 0, c0[0], c0[1], mw * LC.U * 1.1);
+  cg.addColorStop(0, PAL.mouthDeep); cg.addColorStop(1, PAL.mouth);
+  g.fillStyle = cg; g.fill(cav);
+  g.save(); g.clip(cav);
+  // tongue
+  const tg = surfMat(sh + 0.03, yl(0) + 0.045, 0.02, 0.14, 0.07, 0, 0.5);
+  inM(g, tg, () => { g.fillStyle = PAL.tongue; g.beginPath(); g.arc(0, 0, 1, 0, TAU); g.fill(); g.fillStyle = rgba(PC.lipHi, 0.4); g.beginPath(); g.ellipse(-0.25, -0.35, 0.35, 0.18, 0, 0, TAU); g.fill(); });
+  // gum line
+  g.beginPath(); crPath(g, U, false); g.strokeStyle = PAL.gum; g.lineWidth = Math.max(1, 0.035 * LC.U); g.stroke();
+  // teeth
+  const tooth = (T2, upper) => {
+    const x = T2.u * mw + sh, root = upper ? yu(T2.u) : yl(T2.u), sg = upper ? -1 : 1, w = T2.w, h = T2.h;
+    const P = [[x - w / 2, root - sg * 0.035], [x + w / 2, root - sg * 0.035], [x + w * 0.42, root + sg * h * 0.62], [x + T2.tl * w, root + sg * h], [x - w * 0.42, root + sg * h * 0.55]].map(p => mp(p[0], p[1], -0.012));
+    g.beginPath(); g.moveTo(P[0][0], P[0][1]); for (let k = 1; k < P.length; k++) g.lineTo(P[k][0], P[k][1]); g.closePath();
+    g.fillStyle = T2.rot ? PAL.toothRot : PAL.tooth; g.fill();
+    g.strokeStyle = rgba(PC.ink, 0.75); g.lineWidth = LW(0.6); g.stroke();
+    g.fillStyle = rgba(PC.toothSh, 0.7); g.beginPath(); g.moveTo(P[1][0], P[1][1]); g.lineTo(P[2][0], P[2][1]); g.lineTo(P[3][0], P[3][1]); g.closePath(); g.fill();
+  };
+  for (const T2 of UT) tooth(T2, true);
+  for (const T2 of LT) tooth(T2, false);
+  g.restore();
+  // lips (thin, greyish-purple)
+  const ub = [], lb = [];
+  for (let k = 0; k < N; k++) { const u = -1 + 2 * k / (N - 1), x = u * mw + sh, uu = 1 - u * u; ub.push(mp(x, Math.max(yu(u), yl(u) + 0.004) + 0.024 * uu)); lb.push(mp(x, yl(u) - 0.036 * Math.pow(uu, 0.8))); }
+  g.beginPath(); crPath(g, U, false); crPath(g, ub.slice().reverse(), false, true); g.closePath(); g.fillStyle = rgba(mixc(PC.lip, SK.mid, 0.25)); g.fill();
+  g.beginPath(); crPath(g, Lo, false); crPath(g, lb.slice().reverse(), false, true); g.closePath(); g.fillStyle = PAL.lip; g.fill();
+  strokePts(g, [lb[4], lb[6], lb[8]].map(p => [p[0], p[1] - 0.012 * LC.U]), rgba(PC.lipHi, 0.7), LW(0.9));
+  strokePts(g, U, PAL.ink, LW(1.3));
+  strokePts(g, Lo, rgba(PC.ink, 0.85), LW(0.9));
+  strokePts(g, lb, rgba(PC.ink, 0.35), LW(0.7));
+  // corner creases, nasolabial folds, philtrum, chin
+  for (const s of [-1, 1]) {
+    const cx = s * mw + sh, cy = y0 + corner;
+    strokePts(g, [mp(cx, cy), mp(cx + s * 0.035, cy - 0.025 - 0.035 * F.frown + 0.03 * F.smile), mp(cx + s * 0.045, cy - 0.06 - 0.05 * F.frown + 0.035 * F.smile)], rgba(SK.deep, 0.6), LW(0.9));
+    const nf = [sp(s * 0.12, -0.355), sp(s * 0.27, -0.42 + 0.02 * F.smile), sp(s * (mw + 0.08) + sh, cy - 0.07)];
+    strokePts(g, nf.map(p => [p[0] + s * 0.012 * LC.U, p[1]]), rgba(SK.hi, 0.35), LW(0.8));
+    strokePts(g, nf, rgba(SK.deep, 0.5), LW(1.0));
+    strokePts(g, [sp(s * 0.028, -0.38), sp(s * 0.03, -0.46), sp(s * 0.034, y0 + 0.04)], rgba(SK.deep, 0.22), LW(0.8));
+  }
+  const yl0 = yl(0);
+  strokePts(g, [sp(-0.08, yl0 - 0.075), sp(0, yl0 - 0.09), sp(0.08, yl0 - 0.075)], rgba(SK.deep, 0.45), LW(0.9));
+  blob(g, surfMat(0, -0.87, 0.01, 0.10, 0.06, 0, 0.5), PC.spec, 0.28);
+}
+
+// ── small pinched, upturned nose with dark nostrils (most forward feature → strongest parallax)
+function drawNose(g, SK) {
+  strokePts(g, [sp(-0.014, 0.03, 0.05), sp(-0.018, -0.10, 0.06), sp(-0.022, -0.21, 0.07)], rgba(SK.hi, 0.55), LW(1.3));
+  strokePts(g, [sp(0.05, 0.02, 0.03), sp(0.056, -0.12, 0.04), sp(0.066, -0.22, 0.05)], rgba(SK.sh, 0.42), LW(1.1));
+  blob(g, surfMat(0, -0.365, 0.03, 0.13, 0.045, 0, 0.5), SK.deep, 0.45);
+  const Mt = surfMat(0, -0.272, 0.095, 0.078, 0.060, 0, 0.6);
+  inM(g, Mt, () => {
+    const gr = g.createRadialGradient(-0.3, -0.35, 0.05, 0, 0, 1.05);
+    gr.addColorStop(0, rgba(SK.hi)); gr.addColorStop(0.6, rgba(SK.base)); gr.addColorStop(1, rgba(SK.mid));
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 1, 0, TAU); g.fill();
+  });
+  for (const s of [-1, 1]) {
+    const Mn = surfMat(s * 0.048, -0.318, 0.075, 0.031, 0.017, -s * 0.5, 0.6);
+    inM(g, Mn, () => { g.fillStyle = PAL.nostril; g.beginPath(); g.arc(0, 0, 1, 0, TAU); g.fill(); });
+    strokePts(g, [sp(s * 0.03, -0.288, 0.085), sp(s * 0.088, -0.296, 0.07), sp(s * 0.094, -0.33, 0.065), sp(s * 0.066, -0.352, 0.065)], PAL.ink, LW(0.95));
+  }
+  strokeM(g, Mt, () => g.arc(0, 0, 1, 0.15 * Math.PI, 0.85 * Math.PI), PAL.ink, LW(1.0));
+  inM(g, Mt, () => { g.fillStyle = rgba(PC.spec, 0.85); g.beginPath(); g.ellipse(-0.32, -0.42, 0.3, 0.18, -0.3, 0, TAU); g.fill(); });
+}
+
+// ── moody cave-stone background (cached per size/style)
+function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function drawCave(g, w, h) {
+  const rnd = mulberry32(1337), m = Math.min(w, h);
+  const gr = g.createRadialGradient(w * 0.5, h * 0.42, m * 0.05, w * 0.5, h * 0.5, Math.hypot(w, h) * 0.62);
+  gr.addColorStop(0, '#2a3127'); gr.addColorStop(0.35, '#161a14'); gr.addColorStop(0.75, '#0a0c09'); gr.addColorStop(1, '#030403');
+  g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 70; i++) {
+    const x = rnd() * w, y = rnd() * h, r = m * (0.03 + rnd() * 0.09), dc = Math.hypot(x - w / 2, y - h * 0.45) / m;
+    const a = clamp(0.25 + dc * 0.6, 0, 0.75), sh = 14 + rnd() * 16;
+    g.save(); g.translate(x, y); g.rotate(rnd() * Math.PI);
+    g.fillStyle = `rgba(${sh | 0},${(sh + 4) | 0},${(sh - 2) | 0},${a.toFixed(2)})`;
+    g.beginPath(); g.ellipse(0, 0, r, r * (0.5 + rnd() * 0.4), 0, 0, TAU); g.fill();
+    g.strokeStyle = `rgba(90,108,80,${(a * 0.25).toFixed(2)})`; g.lineWidth = Math.max(1, m * 0.004);
+    g.beginPath(); g.ellipse(0, 0, r, r * 0.7, 0, Math.PI * 1.1, Math.PI * 1.7); g.stroke();
+    g.restore();
+  }
+  for (let i = 0; i < 9; i++) {
+    const x = rnd() * w, len = h * (0.08 + rnd() * 0.2), wd = m * (0.03 + rnd() * 0.05), tip = x + (rnd() - 0.5) * wd * 0.6;
+    g.fillStyle = '#060805'; g.beginPath(); g.moveTo(x - wd / 2, 0); g.quadraticCurveTo(x - wd * 0.2, len * 0.6, tip, len); g.quadraticCurveTo(x + wd * 0.25, len * 0.5, x + wd / 2, 0); g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(130,155,120,0.14)'; g.lineWidth = Math.max(1, m * 0.003); g.beginPath(); g.moveTo(x - wd * 0.4, 0); g.quadraticCurveTo(x - wd * 0.15, len * 0.6, tip, len); g.stroke();
+    g.fillStyle = 'rgba(170,220,230,0.4)'; g.beginPath(); g.arc(tip, len + m * 0.008, Math.max(1, m * 0.004), 0, TAU); g.fill();
+  }
+  const gl = g.createRadialGradient(w * 0.5, h * 0.36, 0, w * 0.5, h * 0.36, m * 0.5);
+  gl.addColorStop(0, 'rgba(110,175,160,0.17)'); gl.addColorStop(1, 'rgba(110,175,160,0)');
+  g.fillStyle = gl; g.fillRect(0, 0, w, h);
+  const vg = g.createRadialGradient(w * 0.5, h * 0.45, m * 0.35, w * 0.5, h * 0.45, Math.hypot(w, h) * 0.6);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.7)');
+  g.fillStyle = vg; g.fillRect(0, 0, w, h);
+}
+function drawBg(W, H, pw, ph, k, ox, oy) {
+  const key = opt.style + '|' + W + 'x' + H + '|' + pw + 'x' + ph + '|' + k;
+  if (key !== bgKey) {
+    bgKey = key; bgc.width = W; bgc.height = H;
+    if (opt.style === 'pixel') {
+      const tmp = document.createElement('canvas'); tmp.width = pw; tmp.height = ph;
+      drawCave(tmp.getContext('2d'), pw, ph);
+      bgx.imageSmoothingEnabled = false; bgx.drawImage(tmp, ox, oy, pw * k, ph * k);
+    } else drawCave(bgx, W, H);
+  }
+  ctx.drawImage(bgc, 0, 0);
+}
+
+// ── PIXEL post: hard alpha, palette quantise, 1 px dark outline (zero halo/fringe in OBS)
+const QCACHE = new Int16Array(32768).fill(-1);
+function nearest(r, g, b) {
+  const key = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3);
+  let idx = QCACHE[key];
+  if (idx < 0) {
+    let best = 1e9;
+    for (let i = 0; i < QPAL.length; i++) {
+      const c = QPAL[i], dr = r - c[0], dg = g - c[1], db = b - c[2], d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+      if (d < best) { best = d; idx = i; }
+    }
+    QCACHE[key] = idx;
+  }
+  return QPAL[idx];
+}
+let OUT = new Uint8Array(0);
+function pixelPost(g, w, h) {
+  const id = g.getImageData(0, 0, w, h), d = id.data, n = w * h;
+  if (OUT.length !== n) OUT = new Uint8Array(n);
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    if (d[p + 3] < 110) { d[p + 3] = 0; OUT[i] = 0; continue; }
+    OUT[i] = 1; d[p + 3] = 255;
+    if (opt.quant) { const c = nearest(d[p], d[p + 1], d[p + 2]); d[p] = c[0]; d[p + 1] = c[1]; d[p + 2] = c[2]; }
+  }
+  const ink = PC.ink;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; if (OUT[i]) continue;
+    if ((x > 0 && OUT[i - 1]) || (x < w - 1 && OUT[i + 1]) || (y > 0 && OUT[i - w]) || (y < h - 1 && OUT[i + w])) {
+      const p = i * 4; d[p] = ink[0]; d[p + 1] = ink[1]; d[p + 2] = ink[2]; d[p + 3] = 255;
+    }
+  }
+  g.putImageData(id, 0, 0);
+}
+
+function render(t) {
+  const W = cv.width, H = cv.height;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
+  setX(XH, F.yaw, F.pitch, F.roll, F.tx, F.ty);
+  setX(XB, bpose.yaw, bpose.pitch - 0.04 * F.gollum, bpose.roll, bpose.tx, bpose.ty + 0.015 * F.gollum);
+  if (opt.style === 'pixel') {
+    const k = Math.max(1, Math.round(Math.min(W, H) / opt.px));
+    const pw = Math.ceil(W / k), ph = Math.ceil(H / k), ox = -Math.floor((pw * k - W) / 2), oy = -Math.floor((ph * k - H) / 2);
+    if (pc.width !== pw || pc.height !== ph) { pc.width = pw; pc.height = ph; }
+    if (opt.bg === 'cave') drawBg(W, H, pw, ph, k, ox, oy);
+    pctx.setTransform(1, 0, 0, 1, 0, 0); pctx.clearRect(0, 0, pw, ph);
+    pctx.imageSmoothingEnabled = true;
+    drawScene(pctx, layout(pw, ph, true), t);
+    pixelPost(pctx, pw, ph);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(pc, ox, oy, pw * k, ph * k);
+    PIX.res = Math.min(pw, ph); PIX.k = k; PIX.w = pw; PIX.h = ph;
+  } else {
+    if (opt.bg === 'cave') drawBg(W, H, W, H, 1, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    drawScene(ctx, layout(W, H, false), t);
+  }
+}
+function resize() {
+  DPR = clamp(opt.dpr || window.devicePixelRatio || 1, 1, 3);
+  cv.width = Math.max(1, Math.round(innerWidth * DPR)); cv.height = Math.max(1, Math.round(innerHeight * DPR));
+  bgKey = '';
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  live tracking (MediaPipe FaceLandmarker)
+// ════════════════════════════════════════════════════════════════════════════
+const video = $('vid');
+const errLabel = e => {
+  const n = e && e.name;
+  if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError') return 'CAM BUSY';
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'CAM BLOCKED';
+  if (n === 'NotFoundError' || n === 'OverconstrainedError' || n === 'DevicesNotFoundError') return 'NO CAMERA';
+  return 'CAM ERROR';
+};
+// capture-card / webcam safe: only soft (ideal) hints, then a bare deviceId / `true` fallback
+async function openCamera(deviceId) {
+  const gum = v => navigator.mediaDevices.getUserMedia({ video: v, audio: false });
+  try {
+    const v = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 } };
+    if (deviceId) v.deviceId = { exact: deviceId };
+    return await gum(v);
+  } catch (e) {
+    if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw e;
+    return await gum(deviceId ? { deviceId: { exact: deviceId } } : true);
+  }
+}
+async function listCams() {
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch (e) { return []; }
+}
+function stopCamera() {
+  T.running = false;
+  if (T.stream) { T.stream.getTracks().forEach(tr => tr.stop()); T.stream = null; }
+  try { video.pause(); video.srcObject = null; } catch (e) {}
+  hud.classList.remove('has-video');
+}
+const isVirtual = l => /virtual|obs-camera|obs camera|snap camera|xsplit|droidcam obs/i.test(l || '');
+
+async function startCamera(pref) {
+  const tok = ++T.token;
+  clearTimeout(T.retryTimer);
+  stopCamera();
+  T.explicit = !!pref;
+  setMode('starting', 'OPENING CAMERA');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return fallback('NO CAMERA API');
+  let cams = await listCams();
+  const want = list => {
+    if (pref && pref.label) { const m = list.find(d => d.label === pref.label); if (m) return m.deviceId; }
+    if (opt.camHint) { const m = list.find(d => d.label && d.label.toLowerCase().includes(opt.camHint)); if (m) return m.deviceId; }
+    return null;
+  };
+  const first = want(cams);
+  const tries = first ? [first, null] : [null];
+  let stream = null, err = null;
+  for (const id of tries) {
+    try { stream = await openCamera(id); break; }
+    catch (e) { err = e; if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) break; }
+  }
+  if (tok !== T.token) { if (stream) stream.getTracks().forEach(x => x.stop()); return; }
+  if (!stream) {
+    // auto-retry every 4 s if the camera was busy (e.g. another app just released it)
+    if (!opt.demo && !(err && (err.name === 'NotAllowedError' || err.name === 'SecurityError'))) {
+      T.retryTimer = setTimeout(() => { if (!T.running && !opt.demo && T.mode === 'fallback') startCamera(pref); }, 4000);
+    }
+    return fallback(errLabel(err));
+  }
+  cams = await listCams();
+  let track = stream.getVideoTracks()[0];
+  const hinted = want(cams);
+  if (hinted && track.getSettings().deviceId !== hinted && !(pref && pref.label && track.label === pref.label)) {
+    try { const s2 = await openCamera(hinted); stream.getTracks().forEach(x => x.stop()); stream = s2; track = stream.getVideoTracks()[0]; }
+    catch (e) { /* hinted cam busy — keep what we have */ }
+  }
+  if (!T.explicit && isVirtual(track.label)) {
+    // the OS default is a virtual cam (e.g. OBS Virtual Camera) → try a real camera instead
+    const real = cams.find(d => d.label && !isVirtual(d.label));
+    let ok = false;
+    if (real) { try { const s2 = await openCamera(real.deviceId); stream.getTracks().forEach(x => x.stop()); stream = s2; track = stream.getVideoTracks()[0]; ok = true; } catch (e) {} }
+    if (!ok) { stream.getTracks().forEach(x => x.stop()); T.retryTimer = setTimeout(() => { if (!T.running && !opt.demo && T.mode === 'fallback') startCamera(pref); }, 4000); return fallback('CAM BUSY'); }
+  }
+  if (tok !== T.token) { stream.getTracks().forEach(x => x.stop()); return; }
+  T.stream = stream; T.label = track.label || 'CAMERA';
+  populateCams(cams, T.label);
+  video.srcObject = stream;
+  try { await video.play(); } catch (e) {}
+  setMode('starting', 'LOADING TRACKER');
+  try { T.lm = await loadLandmarker(); }
+  catch (e) { if (tok === T.token) { stopCamera(); fallback('TRACKER OFFLINE'); } return; }
+  if (tok !== T.token) return;
+  T.running = true; T.faceFrames = 0; T.base = null; T.lastVid = -1;
+  hud.classList.add('has-video');
+  track.addEventListener('ended', () => { if (T.stream === stream && !opt.demo) { fallback('CAM DISCONNECTED'); T.retryTimer = setTimeout(() => { if (!T.running) startCamera(pref); }, 4000); } });
+  setMode('noface');
+}
+
+let consoleQuiet = false;
+function quietMediaPipeLogs() {
+  if (consoleQuiet) return; consoleQuiet = true;
+  const err = console.error.bind(console);
+  console.error = (...a) => { if (typeof a[0] === 'string' && /^INFO: /.test(a[0])) return; err(...a); };
+}
+function loadLandmarker() {
+  if (T.lmPromise) return T.lmPromise;
+  quietMediaPipeLogs();
+  T.lmPromise = (async () => {
+    const vision = await import(MP_BASE + '/vision_bundle.mjs');
+    const files = await vision.FilesetResolver.forVisionTasks(MP_BASE + '/wasm');
+    const make = delegate => vision.FaceLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: MODEL_URL, delegate },
+      runningMode: 'VIDEO', numFaces: 1,
+      minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+      outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
+    });
+    try { return await make('GPU'); } catch (e) { return await make('CPU'); }
+  })();
+  T.lmPromise.catch(() => { T.lmPromise = null; });
+  return T.lmPromise;
+}
+
+function signFix(key, val, ref) {
+  const o = T.sg[key];
+  o.mb = o.mb === undefined ? val : o.mb + (val - o.mb) * 0.02;
+  o.rb = o.rb === undefined ? ref : o.rb + (ref - o.rb) * 0.02;
+  o.a = o.a * 0.997 + (val - o.mb) * (ref - o.rb);
+  if (o.s > 0 && o.a < -0.04) o.s = -1; else if (o.s < 0 && o.a > 0.04) o.s = 1;
+  return o.s;
+}
+
+function detect(now) {
+  if (!T.running || !T.lm || video.readyState < 2) return;
+  if (video.currentTime === T.lastVid || now - T.lastDet < 1000 / opt.fps - 2) return;
+  T.lastVid = video.currentTime; T.lastDet = now;
+  let res; try { res = T.lm.detectForVideo(video, now); } catch (e) { return; }
+  if (!res || !res.faceLandmarks || !res.faceLandmarks.length) {
+    if (T.mode === 'live' && now - T.faceSeen > 700) setMode('noface');
+    return;
+  }
+  const lm = res.faceLandmarks[0], P = i => lm[i];
+  const bs = {};
+  if (res.faceBlendshapes && res.faceBlendshapes[0]) for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score;
+  const b = k => bs[k] || 0;
+  const c1 = P(234), c2 = P(454), nose = P(1);
+  const cl = c1.x < c2.x ? c1 : c2, cr = c1.x < c2.x ? c2 : c1;
+  const fw = Math.max(1e-3, cr.x - cl.x);
+  const yaw2 = (nose.x - (cl.x + cr.x) / 2) / fw * 2;
+  const e1 = P(33), e2 = P(263), ea = e1.x < e2.x ? e1 : e2, eb = e1.x < e2.x ? e2 : e1;
+  const roll2 = Math.atan2(eb.y - ea.y, eb.x - ea.x);
+  const eyeY = (e1.y + e2.y) / 2, mouthY = (P(13).y + P(14).y) / 2;
+  const pitch2 = -(nose.y - eyeY) / Math.max(1e-3, mouthY - eyeY);
+  let yaw = yaw2 * 0.9, pitch = (pitch2 + 0.55) * 1.4;
+  const M = res.facialTransformationMatrixes && res.facialTransformationMatrixes[0];
+  if (M && M.data && M.data.length >= 16) {
+    const m = M.data, zl = Math.hypot(m[8], m[9], m[10]) || 1;
+    const yawM = Math.atan2(m[8] / zl, m[10] / zl), pitchM = Math.asin(clamp(m[9] / zl, -1, 1));
+    yaw = signFix('yaw', yawM, yaw2) * yawM;
+    pitch = signFix('pitch', pitchM, pitch2) * pitchM;
+  }
+  const gzBS = (b('eyeLookOutLeft') + b('eyeLookInRight') - b('eyeLookInLeft') - b('eyeLookOutRight')) / 2;
+  let gs = 1;
+  if (lm.length >= 478) {
+    const irisX = (P(468).x + P(473).x) / 2, cornX = (P(33).x + P(133).x + P(263).x + P(362).x) / 4;
+    gs = signFix('gaze', gzBS, (irisX - cornX) / Math.max(1e-3, eb.x - ea.x));
+  }
+  const tr = T.raw;
+  tr.yaw = yaw; tr.pitch = pitch; tr.roll = roll2;
+  tr.fx = (cl.x + cr.x) / 2; tr.fy = (cl.y + cr.y) / 2;
+  tr.gx = clamp(gs * gzBS * 1.7, -1, 1);
+  tr.gy = clamp(((b('eyeLookDownLeft') + b('eyeLookDownRight')) - (b('eyeLookUpLeft') + b('eyeLookUpRight'))) / 2 * 1.6, -1, 1);
+  const down = (b('eyeLookDownLeft') + b('eyeLookDownRight')) / 2;
+  const subj = side => ({
+    b: smooth(0.30, 0.62, b('eyeBlink' + side) - 0.35 * down),
+    sq: smooth(0.22, 0.70, b('eyeSquint' + side)),
+    wd: smooth(0.12, 0.50, b('eyeWide' + side)),
+    bd: b('browDown' + side), bo: b('browOuterUp' + side),
+    sm: b('mouthSmile' + side), fr: b('mouthFrown' + side), sn: b('noseSneer' + side),
+  });
+  let sl = subj('Left'), sr = subj('Right');
+  if (gs < 0) { const x = sl; sl = sr; sr = x; }
+  tr.bL = sl.b; tr.bR = sr.b; tr.sqL = sl.sq; tr.sqR = sr.sq; tr.wdL = sl.wd; tr.wdR = sr.wd;
+  tr.bdL = sl.bd; tr.bdR = sr.bd; tr.boL = sl.bo; tr.boR = sr.bo;
+  tr.smL = sl.sm; tr.smR = sr.sm; tr.frL = sl.fr; tr.frR = sr.fr; tr.snL = sl.sn; tr.snR = sr.sn;
+  tr.brIn = b('browInnerUp'); tr.puck = b('mouthPucker');
+  tr.jaw = b('jawOpen');
+  T.faceSeen = now; T.faceFrames++;
+  if (!T.base && T.faceFrames > 12) recenter();
+  if (T.mode !== 'live') setMode('live');
+}
+
+function recenter() {
+  const r = T.raw, bs = {};
+  for (const k of BS_KEYS) bs[k] = clamp(r[k] || 0, 0, 0.6);
+  T.base = { yaw: r.yaw, pitch: r.pitch, roll: r.roll, fx: r.fx, fy: r.fy, bs };
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  microphone — any mic (remembers the chosen one), voice band-pass 180 Hz – 3.4 kHz, GATE & GAIN
+// ════════════════════════════════════════════════════════════════════════════
+const MIC = { on: false, an: null, src: null, buf: null, ctx: null, stream: null, label: '', err: '', busy: false,
+  token: 0, db: -100, env: 0, want: store.get('mic', '') };
+const micErrLabel = e => {
+  const n = e && e.name;
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'MIC BLOCKED';
+  if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError') return 'MIC BUSY';
+  if (n === 'NotFoundError' || n === 'DevicesNotFoundError') return 'NO MIC FOUND';
+  if (n === 'OverconstrainedError') return 'MIC UNAVAILABLE';
+  return 'MIC ERROR' + (n ? ' · ' + n : '');
+};
+function audioCtx() {
+  if (!MIC.ctx || MIC.ctx.state === 'closed') {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    MIC.ctx = new AC();
+    MIC.ctx.onstatechange = syncMicUi;
+  }
+  return MIC.ctx;
+}
+async function listMics() {
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'); } catch (e) { return []; }
+}
+function pickMic(list, label) {
+  if (label) { const m = list.find(d => d.label === label); if (m) return m; }
+  return null;                                          // → OS default microphone
+}
+async function openMic(id) {
+  const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  const gum = a => navigator.mediaDevices.getUserMedia({ audio: a, video: false });
+  try { return await gum(id ? Object.assign({ deviceId: { exact: id } }, raw) : raw); }
+  catch (e) {
+    if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw e;
+    return await gum(id ? { deviceId: { exact: id } } : true);
+  }
+}
+async function startMic(o) {                     // o: { gesture: bool, label?: string }
+  if (opt.mic === '0') { MIC.err = 'DISABLED (?MIC=0)'; syncMicUi(); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { MIC.err = 'NO MIC API'; syncMicUi(); return; }
+  let ac;
+  try { ac = audioCtx(); } catch (e) { MIC.err = 'NO AUDIO API'; syncMicUi(); return; }
+  const resumed = ac.state === 'suspended' ? ac.resume() : Promise.resolve();
+  const tok = ++MIC.token;
+  if (!o.gesture) {
+    try { const p = await navigator.permissions.query({ name: 'microphone' }); if (p.state !== 'granted') { syncMicUi(); return; } }
+    catch (e) { return; }
+  }
+  try { await resumed; } catch (e) { /* surfaced below */ }
+  stopMicStream();
+  MIC.busy = true; MIC.err = ''; syncMicUi();
+  let mics = await listMics(), want = pickMic(mics, o.label || MIC.want), stream = null, err = null;
+  try { stream = await openMic(want ? want.deviceId : null); } catch (e) { err = e; }
+  if (!stream && want && !(err && err.name === 'NotAllowedError')) { try { stream = await openMic(null); } catch (e) { err = e; } }
+  if (tok !== MIC.token) { if (stream) stream.getTracks().forEach(x => x.stop()); return; }
+  MIC.busy = false;
+  if (!stream) {
+    MIC.on = false; MIC.err = micErrLabel(err); console.warn('[smeagol] microphone failed:', err);
+    syncMicUi(); if (o.gesture && opt.hud) toggleHud(true); return;
+  }
+  mics = await listMics(); want = pickMic(mics, o.label || MIC.want);
+  let track = stream.getAudioTracks()[0];
+  if (want && track.getSettings().deviceId !== want.deviceId) {
+    try { const s2 = await openMic(want.deviceId); stream.getTracks().forEach(x => x.stop()); stream = s2; track = s2.getAudioTracks()[0]; }
+    catch (e) { console.warn('[smeagol] remembered mic unavailable, using', track.label, e); }
+  }
+  if (tok !== MIC.token) { stream.getTracks().forEach(x => x.stop()); return; }
+  try {
+    MIC.stream = stream; MIC.label = track.label || 'MICROPHONE';
+    MIC.src = ac.createMediaStreamSource(stream);
+    // voice-band filter (180 Hz – 3.4 kHz) cuts PC fan / AC hum and keyboard clicks
+    const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 180; hp.Q.value = 0.7;
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass';  lp.frequency.value = 3400; lp.Q.value = 0.7;
+    MIC.an = ac.createAnalyser(); MIC.an.fftSize = 1024; MIC.an.smoothingTimeConstant = 0;
+    MIC.src.connect(hp); hp.connect(lp); lp.connect(MIC.an);
+    const sink = ac.createGain(); sink.gain.value = 0; MIC.an.connect(sink); sink.connect(ac.destination);   // keep the graph pulled (OBS/CEF)
+    MIC.buf = new Float32Array(MIC.an.fftSize);
+    MIC.on = true;
+    if (ac.state !== 'running') { try { await ac.resume(); } catch (e) {} }
+  } catch (e) {
+    stopMicStream(); MIC.err = 'AUDIO GRAPH ERROR'; console.warn('[smeagol] audio graph', e);
+  }
+  track.addEventListener('ended', () => { if (MIC.stream === stream) { stopMicStream(); MIC.err = 'MIC DISCONNECTED'; syncMicUi(); } });
+  populateMics(mics);
+  syncMicUi();
+}
+function stopMicStream() {
+  if (MIC.src) { try { MIC.src.disconnect(); } catch (e) {} }
+  if (MIC.stream) MIC.stream.getTracks().forEach(x => x.stop());
+  MIC.on = false; MIC.an = null; MIC.src = null; MIC.stream = null; micLevel = 0; MIC.env = 0; MIC.db = -100;
+}
+function stopMic() { MIC.token++; MIC.busy = false; stopMicStream(); MIC.err = ''; syncMicUi(); }
+let micGateDb = (() => {
+  const qp = parseFloat(q.get('gate'));
+  if (!Number.isNaN(qp)) return clamp(qp, -55, -14);
+  const saved = parseFloat(store.get('micGate', -42));
+  return Number.isNaN(saved) ? -42 : clamp(saved, -55, -14);
+})();
+let micGain = (() => {
+  const qp = parseFloat(q.get('gain'));
+  if (!Number.isNaN(qp)) return clamp(qp, 0.4, 4.0);
+  const saved = parseFloat(store.get('micGain', 2.0));
+  return Number.isNaN(saved) ? 2.0 : clamp(saved, 0.4, 4.0);
+})();
+function readMic(dt) {
+  if (!MIC.on || !MIC.an) { micLevel = 0; MIC.env *= 0.8; return; }
+  MIC.an.getFloatTimeDomainData(MIC.buf);
+  let sum = 0; for (let i = 0; i < MIC.buf.length; i++) sum += MIC.buf[i] * MIC.buf[i];
+  const rms = Math.sqrt(sum / MIC.buf.length) * micGain;
+  MIC.db = 20 * Math.log10(rms + 1e-9);
+  micLevel = smooth(micGateDb, micGateDb + 20, MIC.db);
+  MIC.env += (micLevel - MIC.env) * (1 - Math.exp(-dt / (micLevel > MIC.env ? 0.018 : 0.16)));
+}
+const armAudio = () => { if (MIC.ctx && MIC.ctx.state === 'suspended') MIC.ctx.resume().then(syncMicUi, () => {}); };
+window.addEventListener('pointerdown', armAudio, true);
+window.addEventListener('keydown', armAudio, true);
+
+// ════════════════════════════════════════════════════════════════════════════
+//  HUD
+// ════════════════════════════════════════════════════════════════════════════
+const hud = $('hud'), camSel = $('camSel'), micSel = $('micSel');
+function setMode(mode, text) {
+  T.mode = mode;
+  const label = {
+    live: 'LIVE · ' + (T.label || 'CAMERA'),
+    noface: 'SEARCHING · NO FACE',
+    demo: 'DEMO · MOUSE TRACK',
+    starting: text || 'STARTING',
+    fallback: (text || 'CAM BUSY') + ' · DEMO',
+    boot: 'BOOT',
+  }[mode] || mode;
+  hud.dataset.mode = mode;
+  $('pillText').textContent = label.length > 30 ? label.slice(0, 29) + '…' : label;
+  const st = $('stTrack');
+  st.textContent = { live: 'LIVE', noface: 'NO FACE', demo: 'DEMO', starting: 'INIT', fallback: text || 'BUSY', boot: 'BOOT' }[mode] || mode;
+  st.className = 'v ' + (mode === 'live' ? 'gold' : mode === 'fallback' ? 'red' : '');
+  $('stCam').textContent = (mode === 'demo' || mode === 'fallback') ? 'MOUSE' : (T.label || '--');
+}
+function fallback(reason) { stopCamera(); setMode('fallback', reason); syncCamSel(); }
+function enterDemo() { T.token++; clearTimeout(T.retryTimer); stopCamera(); setMode('demo'); syncCamSel(); }
+
+function populateCams(cams, activeLabel) {
+  camSel.innerHTML = '';
+  const o = (value, text) => { const el = document.createElement('option'); el.value = value; el.textContent = text; camSel.appendChild(el); return el; };
+  o('demo', 'DEMO / MOUSE');
+  const labelled = cams.filter(c => c.label);
+  if (!labelled.length) o('auto', 'ENABLE CAMERA…');
+  labelled.forEach((c, i) => { o('cam:' + c.label, c.label || 'CAMERA ' + (i + 1)); });
+  syncCamSel(activeLabel);
+}
+function syncCamSel(activeLabel) {
+  if (!camSel.options.length) populateCams([]);
+  const want = (T.mode === 'demo' || T.mode === 'fallback') ? 'demo' : 'cam:' + (activeLabel || T.label);
+  for (const op of camSel.options) if (op.value === want) { camSel.value = want; return; }
+}
+camSel.addEventListener('change', () => {
+  const v = camSel.value;
+  if (v === 'demo') { store.set('cam', 'demo'); enterDemo(); }
+  else if (v === 'auto') { store.set('cam', ''); startCamera(null); }
+  else { const label = v.slice(4); store.set('cam', label); startCamera({ label }); }
+});
+function populateMics(mics) {
+  const cur = micSel.value;
+  micSel.innerHTML = '';
+  const o = (value, text) => { const el = document.createElement('option'); el.value = value; el.textContent = text; micSel.appendChild(el); };
+  o('off', 'MIC OFF');
+  const labelled = mics.filter(m => m.label);
+  if (!labelled.length) o('auto', 'ENABLE MIC…');
+  labelled.forEach(m => o('mic:' + m.label, m.label));
+  syncMicSel(cur);
+}
+function syncMicSel(fallbackVal) {
+  const want = MIC.on ? 'mic:' + MIC.label : 'off';
+  for (const op of micSel.options) if (op.value === want) { micSel.value = want; return; }
+  if (fallbackVal) for (const op of micSel.options) if (op.value === fallbackVal) { micSel.value = fallbackVal; return; }
+}
+const gateRng = $('gateRng'), gateLbl = $('gateLbl'), gainRng = $('gainRng'), gainLbl = $('gainLbl'), resRng = $('resRng'), resLbl = $('resLbl');
+function syncGateUi() {
+  gateRng.value = String(micGateDb); gateLbl.textContent = `GATE ${micGateDb}`;
+  gainRng.value = micGain.toFixed(1); gainLbl.textContent = `GAIN ${micGain.toFixed(1)}x`;
+}
+gateRng.addEventListener('input', () => { micGateDb = parseInt(gateRng.value, 10); store.set('micGate', micGateDb); syncGateUi(); });
+gainRng.addEventListener('input', () => { micGain = parseFloat(gainRng.value); store.set('micGain', micGain); syncGateUi(); });
+resRng.addEventListener('input', () => { opt.px = clamp(parseInt(resRng.value, 10) || 192, 96, 320); store.set('px', opt.px); syncStyleUi(); });
+micSel.addEventListener('change', () => {
+  const v = micSel.value;
+  if (v === 'off') { store.set('micOn', false); stopMic(); }
+  else if (v === 'auto') { store.set('micOn', true); startMic({ gesture: true }); }
+  else { const label = v.slice(4); MIC.want = label; store.set('mic', label); store.set('micOn', true); startMic({ gesture: true, label }); }
+});
+function syncMicUi() {
+  const el = $('stMic');
+  const armed = !MIC.ctx || MIC.ctx.state === 'running';
+  if (MIC.err) { el.textContent = MIC.err; el.className = 'v red'; }
+  else if (MIC.busy) { el.textContent = 'OPENING…'; el.className = 'v'; }
+  else if (MIC.on && !armed) { el.textContent = 'CLICK TO ARM AUDIO'; el.className = 'v red'; }
+  else if (MIC.on) { el.textContent = MIC.label; el.className = 'v gold'; }
+  else { el.textContent = 'OFF'; el.className = 'v'; }
+  el.title = MIC.on ? MIC.label : (MIC.err || '');
+  syncButtons(); syncMicSel();
+}
+function syncButtons() {
+  $('bMirror').innerHTML = `MIRROR ${opt.mirror ? 'ON' : 'OFF'} <kbd>M</kbd>`; $('bMirror').classList.toggle('on', opt.mirror);
+  $('bBg').innerHTML = `BG ${opt.bg === 'cave' ? 'CAVE' : 'CLEAR'} <kbd>B</kbd>`;
+  $('bMic').innerHTML = `MIC ${MIC.on ? 'ON' : 'OFF'} <kbd>V</kbd>`; $('bMic').classList.toggle('on', MIC.on);
+  video.classList.toggle('mirror', opt.mirror);
+}
+function syncStyleUi() {
+  for (const b of $('segStyle').children) b.classList.toggle('on', b.dataset.v === opt.style);
+  for (const b of $('segMind').children) b.classList.toggle('on', b.dataset.v === opt.mind);
+  resRng.value = String(opt.px); resLbl.textContent = `RES ${opt.px}`;
+  resRng.disabled = opt.style !== 'pixel'; resLbl.style.opacity = opt.style === 'pixel' ? '1' : '.45';
+}
+let moodShown = '';
+function dominantMood() { let best = 'smeagol', bv = -1; for (const n of MOOD_NAMES) if (MD.w[n] > bv) { bv = MD.w[n]; best = n; } return best; }
+function syncMoodUi(force) {
+  const off = MD.amt < 0.12 && !MD.forced;
+  const m = off ? 'off' : MD.cur;
+  const txt = off ? (opt.mind === 'off' ? 'LIVE ONLY' : 'CALM') : MD.cur.toUpperCase();
+  const key = m + txt + (MD.forced ? '!' : '') + opt.mind;
+  if (!force && key === moodShown) return;
+  moodShown = key;
+  const pm = $('pillMood'); pm.textContent = txt; pm.dataset.mood = m;
+  $('stMood').textContent = txt + (MD.forced ? ' · HELD' : opt.mind === 'off' ? '' : ' · ' + opt.mind.toUpperCase());
+  const ids = { smeagol: 'bSmeagol', gollum: 'bFrown', paranoid: 'bParanoid', precious: 'bPrecious' };
+  for (const n of MOOD_NAMES) $(ids[n]).classList.toggle('mood-on', !off && MD.cur === n);
+}
+function applyBg() {
+  const root = document.documentElement;
+  root.classList.toggle('bg-cave', opt.bg === 'cave');
+  root.classList.toggle('bg-preview', opt.bg !== 'cave' && !IN_OBS && !opt.forceClear);
+  syncButtons();
+}
+function toggleHud(open) {
+  const o = open === undefined ? !hud.classList.contains('open') : open;
+  if (o) hud.classList.remove('off');
+  else if (!opt.hud) hud.classList.add('off');
+  hud.classList.toggle('open', o); store.set('hudOpen', o);
+  document.documentElement.style.setProperty('--hudH', ($('panel').offsetHeight || 300) + 'px');
+}
+function setStyle(s) { opt.style = s === 'cartoon' ? 'cartoon' : 'pixel'; store.set('style', opt.style); bgKey = ''; syncStyleUi(); }
+function setMind(m) { opt.mind = pick(m, ['auto', 'idle', 'off'], 'auto'); store.set('mind', opt.mind); syncStyleUi(); syncMoodUi(true); }
+const nowS = () => clock();
+const actions = {
+  recenter() { recenter(); for (const k of POSE_KEYS) SP.head[k].v *= 0.2; },
+  mirror() { opt.mirror = !opt.mirror; store.set('mirror', opt.mirror); syncButtons(); },
+  bg() { opt.bg = opt.bg === 'cave' ? 'clear' : 'cave'; store.set('bg', opt.bg); applyBg(); },
+  mic() {
+    if (MIC.on && MIC.ctx && MIC.ctx.state !== 'running') { MIC.ctx.resume().then(syncMicUi, () => {}); return; }
+    if (MIC.on || MIC.busy) { store.set('micOn', false); stopMic(); }
+    else { store.set('micOn', true); startMic({ gesture: true }); }
+  },
+  style() { setStyle(opt.style === 'pixel' ? 'cartoon' : 'pixel'); },
+  mind: setMind,
+  mood(name) { setMood(name); },
+  twitch() { fireTwitch(nowS(), 1, true); },
+};
+function moodCommand(m) {
+  m = moodAlias(m);
+  if (m === 'twitch') actions.twitch();
+  else if (MOOD_CFG[m]) setMood(m);
+  else if (m === 'auto' || m === 'clear') clearMood();
+  else if (m === 'pixel' || m === 'cartoon') setStyle(m);
+  else if (m === 'style') actions.style();
+  else if (m === 'idle' || m === 'off') setMind(m);
+}
+const bind = (id, fn) => $(id).addEventListener('click', e => { fn(); e.currentTarget.blur(); });
+$('pill').addEventListener('click', () => toggleHud());
+bind('bRecenter', actions.recenter); bind('bMirror', actions.mirror); bind('bBg', actions.bg); bind('bMic', actions.mic);
+bind('bTwitch', actions.twitch);
+bind('bSmeagol', () => setMood('smeagol')); bind('bFrown', () => setMood('gollum'));
+bind('bParanoid', () => setMood('paranoid')); bind('bPrecious', () => setMood('precious'));
+for (const b of $('segStyle').children) b.addEventListener('click', e => { setStyle(b.dataset.v); e.currentTarget.blur(); });
+for (const b of $('segMind').children) b.addEventListener('click', e => { setMind(b.dataset.v); e.currentTarget.blur(); });
+// Stream Deck / local server SSE (silent no-op when opened as a file)
+try {
+  if (location.protocol.startsWith('http')) {
+    const es = new EventSource('/api/events');
+    es.addEventListener('recenter', () => actions.recenter());
+    es.addEventListener('mood', e => { try { const d = JSON.parse(e.data); moodCommand(d && d.mood); } catch (_) {} });
+    es.addEventListener('gain', e => {
+      try {
+        const d = JSON.parse(e.data), delta = parseFloat(d && d.delta);
+        if (!Number.isNaN(delta)) { micGain = clamp(Math.round((micGain + delta) * 10) / 10, 0.4, 4.0); store.set('micGain', micGain); syncGateUi(); }
+      } catch (_) {}
+    });
+  }
+} catch (_) {}
+window.addEventListener('keydown', e => {
+  if (e.target === camSel || e.target === micSel || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'r') actions.recenter();
+  else if (k === 'm') actions.mirror();
+  else if (k === 'b') actions.bg();
+  else if (k === 'v' && !e.repeat) actions.mic();
+  else if (k === 'h') toggleHud();
+  else if (k === 'p' && !e.repeat) actions.style();
+  else if (k === 't' && !e.repeat) actions.twitch();
+  else if (k === '1') setMood('smeagol');
+  else if (k === '2') setMood('gollum');
+  else if (k === '3') setMood('paranoid');
+  else if (k === '4') setMood('precious');
+  else if (k === '0') clearMood();
+  else if (k === ' ') { D.talk = true; e.preventDefault(); }
+});
+window.addEventListener('keyup', e => { if (e.key === ' ') D.talk = false; });
+window.addEventListener('pointermove', e => { D.mx = e.clientX; D.my = e.clientY; D.mouseAt = clock(); }, { passive: true });
+window.addEventListener('pointerdown', e => { if (!hud.contains(e.target)) { D.talk = true; D.mx = e.clientX; D.my = e.clientY; D.mouseAt = clock(); } });
+window.addEventListener('pointerup', () => { D.talk = false; });
+window.addEventListener('pointercancel', () => { D.talk = false; });
+window.addEventListener('blur', () => { D.talk = false; });
+window.addEventListener('resize', resize);
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener)
+  navigator.mediaDevices.addEventListener('devicechange', async () => { populateMics(await listMics()); });
+
+// ════════════════════════════════════════════════════════════════════════════
+//  main loop
+// ════════════════════════════════════════════════════════════════════════════
+const DEBUG = q.get('debug') === '1'; let frameN = 0;
+let lastT = -1, fpsAcc = 0, fpsN = 0, hudTick = 0, renderMs = 0, fpsVal = 0;
+const SETTLE = q.has('settle') ? Math.round(clamp(parseFloat(q.get('settle')) || 1.5, 0, 30) * 60) : 0;
+let TOFF = 0;
+function clock() { return performance.now() / 1e3 + TOFF; }
+function step(t, dt) {
+  updateDrivers(t, dt);
+  updateIdle(t, dt);
+  updateMood(t, dt);
+  updateTwitch(t, dt);
+  compose(t, dt);
+  setX(XH, F.yaw, F.pitch, F.roll, F.tx, F.ty);
+  updatePhys(t, dt);
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  let t = now / 1000 + TOFF;
+  if (frameN === 0 && SETTLE > 0) { for (let i = 1; i <= SETTLE; i++) step(t + i / 60, 1 / 60); TOFF = SETTLE / 60; t += TOFF; lastT = t; }   // ?settle: pre-roll for previews
+  const dt = lastT < 0 ? 1 / 60 : clamp(t - lastT, 0, 0.1); lastT = t;
+  detect(now);
+  readMic(dt);
+  step(t, dt);
+  const r0 = performance.now();
+  try { render(t); } catch (e) { if (!frame.warned) { frame.warned = String(e && e.message || e); console.error('[smeagol] render', e); } }
+  renderMs += (performance.now() - r0 - renderMs) * 0.05;
+  fpsAcc += dt; fpsN++; frameN++;
+  if (DEBUG) document.title = JSON.stringify({ n: frameN, t: +t.toFixed(2), mood: MD.cur, amt: +MD.amt.toFixed(2), w: MD.w, yaw: +F.yaw.toFixed(2), tw: TW.count, err: frame.warned || false });
+  if (now - hudTick > 200) {
+    hudTick = now;
+    fpsVal = fpsAcc > 0 ? Math.round(fpsN / fpsAcc) : 0;
+    fpsAcc = 0; fpsN = 0;
+    if (!hud.classList.contains('off')) {
+      syncMoodUi(false);
+      if (hud.classList.contains('open')) {
+        $('stFps').textContent = fpsVal + ' · ' + renderMs.toFixed(1) + 'MS' + (opt.style === 'pixel' ? ' · ' + PIX.res + 'PX' : '');
+        const lv = MIC.on ? MIC.env : voice, nb = Math.round(clamp(lv, 0, 1) * 8);
+        $('stVoice').textContent = '█'.repeat(nb) + '░'.repeat(8 - nb) + ' ' + Math.round(lv * 100) + '%' + (MIC.on ? ' ' + Math.max(-99, Math.round(MIC.db)) + 'DB' : '');
+        $('stIdle').textContent = Math.round(IDLE.v * 100) + '%' + (TW.on ? ' · TWITCH!' : '');
+      }
+    }
+  }
+}
+
+function boot() {
+  resize();
+  applyBg();
+  syncGateUi(); syncStyleUi();
+  if (opt.hud) { hud.classList.remove('off'); toggleHud(q.get('hud') === 'open' || !!store.get('hudOpen', false)); }
+  populateCams([]); populateMics([]);
+  listMics().then(populateMics);
+  setMode('boot'); syncMicUi();
+  if (opt.mood) { setMood(opt.mood, Infinity); for (const n of MOOD_NAMES) MD.w[n] = n === opt.mood ? 1 : 0; MD.amt = 1; }
+  if (opt.twitch) TW.next = 0.8;
+  syncMoodUi(true);
+  requestAnimationFrame(frame);
+  const saved = store.get('cam', '');
+  if (opt.demo || (saved === 'demo' && !q.has('cam'))) enterDemo();
+  else startCamera(saved && saved !== 'demo' && !q.has('cam') ? { label: saved } : null);
+  if (opt.mic === '1') startMic({ gesture: true });
+  else if (opt.mic !== '0' && store.get('micOn', true)) startMic({ gesture: false });
+  window.__smeagol = {   // debug handle
+    get pose() { return { yaw: F.yaw, pitch: F.pitch, roll: F.roll, tx: F.tx, ty: F.ty }; },
+    get mood() { return { current: MD.cur, dominant: dominantMood(), forced: MD.forced, amount: +MD.amt.toFixed(3), weights: { ...MD.w }, next: MD.next }; },
+    get twitch() { return { active: TW.on, eye: TW.side ? 'R' : 'L', count: TW.count, next: TW.next, level: [...TW.v] }; },
+    get style() { return opt.style; }, get mind() { return opt.mind; }, get bg() { return opt.bg; },
+    get fps() { return fpsVal; }, get renderMs() { return renderMs; }, get idle() { return IDLE.v; }, get voice() { return voice; },
+    get pixel() { return { ...PIX, requested: opt.px }; }, get track() { return T.mode; },
+    F, opt, T, MIC, TK, actions, setMood, clearMood, setStyle, setMind,
+    twitchNow: () => actions.twitch(),
+  };
+}
+boot();
+})();
+</script>
+</body>
+</html>

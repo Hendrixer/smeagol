@@ -1,0 +1,10 @@
+{
+  "name": "smeagol-stream-avatar",
+  "version": "1.0.0",
+  "description": "Live webcam + mic tracked Sméagol / Gollum stream avatar for OBS with Retro Pixel & Crisp Cartoon modes and autonomous split-personality eye twitches & frowns.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT"
+}
