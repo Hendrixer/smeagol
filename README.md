@@ -2,6 +2,12 @@
 
 A zero-dependency, browser-based live webcam + microphone tracked **Sméagol / Gollum** VTuber / stream avatar for OBS Studio, with both **Retro Pixel** (crisp, not overly blocky) and **Hand-Drawn Cartoon** modes plus an autonomous **Sméagol ↔ Gollum split-personality engine** (random crazy eye twitches, frowns, paranoid glances, and manic stares that blend naturally with live face tracking).
 
+## What's Included
+- **Live Tracked Avatar (`index.html`):** Retro Pixel + Crisp Cartoon modes with MediaPipe webcam tracking, voice-filtered mic mouth tracking, and autonomous Sméagol ↔ Gollum eye twitches & frowns.
+- **Matching OBS Overlays (`overlays/`):** `starting-soon.html`, `be-right-back.html`, `alerts.html`, and `chat.html` (all support `?style=pixel|cartoon`).
+- **Profile Pictures & Channel Banners (`assets/`):** 3 circular-crop-ready `1024×1024` PFPs (`assets/pfps/`) + YouTube banner, Twitch profile banner, and Twitch offline screen (`assets/banners/`).
+- **Turnkey Coding Agent Setup (`AGENT_SETUP_PROMPT.md` + `.agents/skills/`):** Open this repo in any coding agent (Claude Code, Codex, Cursor, Antigravity, etc.) and paste the prompt in [`AGENT_SETUP_PROMPT.md`](AGENT_SETUP_PROMPT.md) to automatically wire up OBS scenes, audio routing, and a clean Start Menu launcher — with optional Stream Deck & Streamer.bot support if you use them.
+
 ## Features
 - **Live Face Tracking (MediaPipe FaceLandmarker):** Head yaw, pitch, roll, 2.5D parallax ears/nose/cheeks, eye gaze, independent left/right blinks, brow movement, and spring-physics wispy hair.
 - **Voice-Reactive Mouth (Web Audio API):** 180 Hz – 3.4 kHz voice bandpass filter with live **Noise Gate** and **Gain** sliders so keyboard clicks and fan hum don't trigger his mouth.

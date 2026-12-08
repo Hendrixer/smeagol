@@ -7,29 +7,25 @@ description: Step-by-step runbook for setting up OBS Studio, WebSockets, audio r
 
 Use this skill whenever a user asks you to set up their OBS scenes, audio, avatar, or overlays from this repository.
 
-## Phase 1 — Interactive Pre-Flight Checklist (Ask the User First!)
+> **Scope & Priority:** Your core job is getting the **Sméagol avatar, webcam/mic tracking, OBS scenes, clean audio routing, and a one-click launcher** working smoothly. **Elgato Stream Deck** and **Streamer.bot** are 100% optional — if the user doesn't use them, skip those sections cleanly without nagging.
 
-Before running OBS automation, check what's installed and ask the user to complete any missing prerequisites:
+## Phase 1 — Manual User Checklist & Quick Questions (Do This First!)
 
-1. **Check Node.js (`node -v`):**
-   - Must be **Node.js 18+** (built-in `WebSocket` is used for the optional Streamer.bot bridge). If missing, ask the user to install Node.js LTS from `https://nodejs.org/`.
-2. **Check OBS Studio version:**
-   - Ask the user to make sure they are running the **latest OBS Studio** (31.x / 33.x+ from `https://obsproject.com/`). Older OBS builds have outdated CEF browser engines that break MediaPipe WebGL/WASM tracking.
+Before automating anything in OBS, check what's already installed (`node -v`, OBS path) and give the user a clear, short checklist of anything **they** need to install or toggle manually:
+
+1. **Manual Prerequisites (Only ask for what's missing):**
+   - **Node.js 18+ LTS:** Required to run `server.js` (`https://nodejs.org/`).
+   - **Latest OBS Studio (31.x / 33.x+):** Required so OBS's built-in browser engine supports MediaPipe WebGL/WASM face tracking (`https://obsproject.com/`).
+   - **OBS WebSocket Server Enabled:** Ask the user to open OBS → **Tools → WebSocket Server Settings** → check **Enable WebSocket server** (port `4455`) + **Enable Authentication** → click **Show Connect Info** and paste the **Server Password** (or grant permission to read `%APPDATA%\obs-studio\plugin_config\obs-websocket\config.json`).
+   - **OBS Stream Account (Manual):** Remind them to connect Twitch/YouTube in **OBS Settings → Stream** themselves (note: OBS greys out Stream/Output settings whenever Streaming, Recording, or Replay Buffer is active).
    - **CRITICAL:** Ask *"Are you currently live streaming or recording?"* — **never** restart OBS or change Output/Stream settings while live.
-3. **Enable OBS WebSocket Server (Ask User to Do This in OBS):**
-   Tell the user:
-   > In OBS Studio, go to **Tools → WebSocket Server Settings**:
-   > 1. Check **Enable WebSocket server** (default port `4455`).
-   > 2. Check **Enable Authentication** (recommended).
-   > 3. Click **Show Connect Info** and paste the **Server Password** here (or tell me it's okay for me to read `%APPDATA%\obs-studio\plugin_config\obs-websocket\config.json` directly).
-4. **Check Elgato Stream Deck (if the user has one):**
-   - Ask the user if they have a **Stream Deck** (and which size: Mini 6-key, MK.2 15-key, XL 32-key, or Plus).
-   - If yes, ask them to **install/update to the latest Elgato Stream Deck app** (`https://www.elgato.com/downloads`), plug in their Stream Deck, and **make sure the Stream Deck app is running** before wiring up buttons.
-5. **Quick Preferences (Ask in 1 Short Message):**
-   - **Channel / Streamer Name** (for `Starting Soon`, `Be Right Back`, and `?channel=` on `overlays/chat.html`).
-   - **Preferred Avatar Style:** Retro Pixel (`?style=pixel`, default) or Crisp Cartoon (`?style=cartoon`).
-   - **Preferred Mind Mode:** `AUTO` (subtle twitches/moods anytime + full when idle), `IDLE` (only when quiet/still), or `OFF` (pure tracking).
-   - **Alerts Source:** Do they use **Streamer.bot** (already bridged on `ws://127.0.0.1:8080/`), or just Twitch/YouTube built-in chat for now?
+2. **Quick Preferences (Ask in 1 Short Message — Everything Marked Optional Can Be Skipped):**
+   - **Channel / Streamer Name** (for `Starting Soon`, `Be Right Back`, and Twitch `?channel=` on `overlays/chat.html`).
+   - **Default Avatar Style:** Retro Pixel (`?style=pixel`, default) or Crisp Cartoon (`?style=cartoon`).
+   - **Autonomous Mind Mode:** `AUTO` (twitches anytime + moods blend gently while talking and fully when idle), `IDLE` (only when quiet/still), or `OFF` (pure tracking).
+   - **Desktop / Start Menu Shortcut Preference:** Would they like a clean **Start Menu shortcut** (keeps their Desktop clean) or a Desktop shortcut?
+   - **Optional — Elgato Stream Deck:** *"Do you use an Elgato Stream Deck? (If not, we'll skip it!)"* — If yes, ask them to install/update the **latest Elgato Stream Deck app** (`https://www.elgato.com/downloads`), plug it in, and keep it running.
+   - **Optional — Streamer.bot:** *"Do you use Streamer.bot for live alerts / YouTube chat? (Optional — Twitch chat works without it!)"* — If not, skip Streamer.bot completely.
 
 ---
 
@@ -98,12 +94,17 @@ Build this clean 5-scene + nested-audio architecture via `scripts/obs.ps1`:
 
 ---
 
-## Phase 5 — CRITICAL OBS Gotchas (Avoid These Traps!)
+## Phase 5 — One-Click Launcher, Start Menu Shortcut & OBS Gotchas
 
-1. **`--enable-media-stream` is REQUIRED:**
+1. **`--enable-media-stream` Launcher + Windows Start Menu Shortcut (Keep Desktop Clean!):**
    - OBS Browser Sources CANNOT access webcam or microphone unless OBS is launched with `--enable-media-stream`.
-   - Create a convenient launcher `.bat` / Start Menu shortcut that starts `server.js` AND launches:
+   - Create a one-click `Launch-Smeagol-Stream.bat` in the repo root that starts `server.js` (minimized/detached if not already running on port `8788`) AND launches:
      `"C:\Program Files\obs-studio\bin\64bit\obs64.exe" --enable-media-stream`
+   - **Do NOT clutter the user's Desktop** unless they explicitly asked for a Desktop icon. Instead, create a Windows Start Menu shortcut at:
+     `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Smeagol OBS.lnk`
+     pointing to `Launch-Smeagol-Stream.bat` (with OBS's icon `obs64.exe,0`).
+   - **Windows 11 Start Menu Note (Tell the User!):** New Start Menu shortcuts don't automatically appear in the top "Pinned" grid on Windows 11. Tell the user how to find and pin it:
+     - Click the **Start** button (especially helpful if they disable the Windows key for gaming!) → scroll down to **All** (or search **`Smeagol OBS`**) → right-click **`Smeagol OBS`** → **Pin to Start** or **Pin to taskbar**.
 2. **Webcam Lock (`NotReadableError` / Cam Busy):**
    - Windows DirectShow only allows ONE app/source to own a webcam at a time.
    - Make sure the user does NOT have an active OBS `Video Capture Device` (`dshow_input`) or an open Chrome tab holding their webcam while OBS's `Sméagol Avatar` Browser Source is running.
@@ -117,9 +118,12 @@ Build this clean 5-scene + nested-audio architecture via `scripts/obs.ps1`:
 
 ---
 
-## Phase 6 — Elgato Stream Deck Setup (Optional)
+## Phase 6 — Optional Add-Ons (Skip Anything the User Doesn't Use!)
 
-If the user has an Elgato Stream Deck and confirmed the latest Stream Deck app is installed & running:
+### A. Elgato Stream Deck (Skip if User Doesn't Have One)
+If the user said they don't use a Stream Deck, **skip this completely** — they can control scenes with OBS hotkeys and trigger moods/twitches/recenter from `http://127.0.0.1:8788/control`.
+
+If the user DOES have an Elgato Stream Deck and confirmed the latest Stream Deck app is installed & running:
 
 1. **Recommended 15-Key Layout (adapt for Mini/XL):**
    - **Row 1 (Scenes & Broadcast):** `JUST CHAT` | `GAME ONLY` | `GAME+CAM` | `STREAM` (Start/Stop) | `CLIP 2M` (Save Replay Buffer)
@@ -131,6 +135,10 @@ If the user has an Elgato Stream Deck and confirmed the latest Stream Deck app i
      - Never commit the user's OBS WebSocket password into git; keep the generated plugin strictly in `%APPDATA%\Elgato\StreamDeck\Plugins\`.
      - Restart the Stream Deck app after writing the `.sdPlugin` folder so it loads cleanly.
    - **Option B (Stock Elgato OBS Plugin):** Use Elgato's official OBS Studio plugin for scenes/audio/replay buffer, and add **System → Website** (or API/hotkey) buttons for `POST /api/recenter`, `POST /api/mood?set=twitch`, and `POST /api/mood?set=gollum`.
+
+### B. Streamer.bot Alerts Bridge (Skip if User Doesn't Use Streamer.bot)
+- `server.js` automatically listens for Streamer.bot's local WebSocket server (`ws://127.0.0.1:8080/`) and forwards Twitch/YouTube alerts to `overlays/alerts.html` and YouTube chat to `overlays/chat.html`.
+- If the user does **not** use Streamer.bot, **skip this completely** — `server.js` handles its absence silently, Twitch chat in `overlays/chat.html?channel=<TWITCH_NAME>` works directly with zero bot required, and they can still test `overlays/alerts.html` anytime from `http://127.0.0.1:8788/control` or wire any other alert tool to `POST http://127.0.0.1:8788/api/alert`.
 
 ---
 
