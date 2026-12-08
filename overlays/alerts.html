@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sméagol — Alerts</title>
+<link rel="icon" href="data:,">
+<!--
+  SMÉAGOL // ALERTS · transparent OBS Browser Source (1920×1080; at 3840×2160 the card scales up automatically)
+  A ~500px engraved cave-stone card, anchored top-centre. Nothing is drawn while idle.
+  URL: http://127.0.0.1:8788/overlays/alerts.html
+
+  Live feed:  EventSource('/api/events') → `event: alert`  data { type, user, detail, message, duration }
+              type: follow | yt_sub | sub | gift | bits | superchat | raid   (duration in ms or s, default 5500)
+              (same contract as brand/alerts.html — fed by Streamer.bot through server.js /api/alert)
+  Params
+    ?test=follow|yt_sub|sub|gift|bits|superchat|raid|all   preview (all = cycle every type)
+    ?hold=1          freeze the alert on screen (screenshots / layout)
+    ?sound=0         mute the synthesized chimes          ?vol=0.5   chime volume 0..1
+    ?style=pixel|cartoon   (default: whatever the avatar last used, else pixel)
+    ?pos=top|left|right    anchor (default top-centre)    ?y=40   distance from the top (px @1080p)
+    ?scale=1         manual size multiplier (auto = viewport height / 1080)
+    ?bg=1            dark preview backdrop (never use in OBS)
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=IM+Fell+English:ital@0;1&family=Pixelify+Sans:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --void:#080c09; --deep:#0d130f; --stone:#162019; --stone2:#223026;
+    --bone:#d8d5c2; --bone2:#9aa392; --ice:#7ec8e3; --iceHi:#bce8f7; --gold:#e8b84b; --goldHi:#ffd978;
+    --head:'Cinzel',Georgia,serif; --flavor:'IM Fell English',Georgia,serif; --ui:'Cinzel',Georgia,serif;
+    --acc:var(--gold); --hi:var(--goldHi); --glow:rgba(255,217,120,.35);
+  }
+  html.pixel { --head:'Pixelify Sans','Cascadia Mono',monospace; --flavor:'Pixelify Sans','Cascadia Mono',monospace; --ui:'Pixelify Sans','Cascadia Mono',monospace; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { width:100%; height:100%; overflow:hidden; background:transparent; }
+  body.bg { background:radial-gradient(ellipse 80% 70% at 50% 30%, #17221b, #070a08 75%); }
+  #wrap { position:absolute; left:50%; top:0; width:560px; transform-origin:50% 0; }
+  #wrap.left  { left:0; transform-origin:0 0; } #wrap.right { left:auto; right:0; transform-origin:100% 0; }
+
+  .alert { position:relative; width:500px; margin:0 30px; color:var(--bone); -webkit-font-smoothing:antialiased;
+    animation:enter .52s cubic-bezier(.18,.9,.24,1.12) both; }
+  .alert.out { animation:leave .4s cubic-bezier(.5,0,.8,.2) both; }
+  @keyframes enter { 0% { opacity:0; transform:translateY(-34px) scale(.95); } 100% { opacity:1; transform:none; } }
+  @keyframes leave { 0% { opacity:1; transform:none; } 100% { opacity:0; transform:translateY(-22px) scale(.97); } }
+  .alert[data-k="follow"], .alert[data-k="yt_sub"] { --acc:var(--ice); --hi:var(--iceHi); --glow:rgba(126,200,227,.38); }
+  .alert[data-k="bits"]  { --acc:#b79cf0; --hi:#e2d6ff; --glow:rgba(183,156,240,.38); }
+  .alert[data-k="raid"]  { --acc:#ff8a3d; --hi:#ffc27a; --glow:rgba(255,138,61,.4); }
+
+  .card { position:relative; display:flex; align-items:center; gap:20px; min-height:132px; padding:20px 26px 24px 20px; overflow:hidden;
+    background:linear-gradient(180deg, rgba(36,51,40,.97), rgba(13,19,15,.98) 70%);
+    border:2px solid #040605;
+    box-shadow:inset 0 1px 0 rgba(216,213,194,.10), inset 0 -3px 0 rgba(0,0,0,.5), 0 14px 34px rgba(0,0,0,.6), 0 0 40px -6px var(--glow); }
+  html.pixel .card { box-shadow:inset 0 3px 0 rgba(216,213,194,.07), inset 0 -3px 0 rgba(0,0,0,.5), 6px 6px 0 rgba(0,0,0,.55), 0 0 34px -8px var(--glow);
+    clip-path:polygon(0 6px, 6px 6px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 6px), 0 calc(100% - 6px)); }
+  .card::before { content:''; position:absolute; inset:6px; border:1px solid var(--acc); opacity:.32; pointer-events:none; }
+  /* faint rock texture */
+  .card::after { content:''; position:absolute; inset:0; pointer-events:none; opacity:.5;
+    background:radial-gradient(ellipse 30% 40% at 78% 20%, rgba(216,213,194,.035), transparent 70%), radial-gradient(ellipse 40% 30% at 30% 90%, rgba(0,0,0,.25), transparent 70%); }
+  .c { position:absolute; width:16px; height:16px; border:0 solid var(--acc); z-index:2; }
+  .c.tl { left:4px; top:4px; border-left-width:3px; border-top-width:3px; } .c.tr { right:4px; top:4px; border-right-width:3px; border-top-width:3px; }
+  .c.bl { left:4px; bottom:4px; border-left-width:3px; border-bottom-width:3px; } .c.br { right:4px; bottom:4px; border-right-width:3px; border-bottom-width:3px; }
+  html.pixel .c.tl { left:9px; top:9px; } html.pixel .c.tr { right:9px; top:9px; } html.pixel .c.bl { left:9px; bottom:9px; } html.pixel .c.br { right:9px; bottom:9px; }
+  .shine { position:absolute; inset:0; pointer-events:none; z-index:1;
+    background:linear-gradient(100deg, transparent 38%, rgba(255,246,220,.13) 50%, transparent 62%); transform:translateX(-110%);
+    animation:shine 1.1s ease-in-out .38s 1 both; }
+  @keyframes shine { to { transform:translateX(110%); } }
+
+  .badge { position:relative; flex:none; width:92px; height:92px; display:grid; place-items:center; z-index:2;
+    background:radial-gradient(circle at 50% 42%, rgba(255,255,255,.05), transparent 60%), radial-gradient(circle, #1a251d, #070b08 72%);
+    border-radius:50%; box-shadow:0 0 0 2px #040605, 0 0 0 4px var(--acc), 0 0 0 6px #040605, 0 0 26px 2px var(--glow), inset 0 0 18px rgba(0,0,0,.8);
+    animation:pop .6s cubic-bezier(.2,1.6,.35,1) .12s both; }
+  html.pixel .badge { border-radius:0; clip-path:polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% calc(100% - 18px), calc(100% - 18px) 100%, 18px 100%, 0 calc(100% - 18px), 0 18px);
+    box-shadow:none; background:var(--acc); }
+  html.pixel .badge::before { content:''; position:absolute; inset:4px; background:radial-gradient(circle, #1a251d, #070b08 72%);
+    clip-path:polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% calc(100% - 16px), calc(100% - 16px) 100%, 16px 100%, 0 calc(100% - 16px), 0 16px); }
+  @keyframes pop { 0% { transform:scale(.3) rotate(-12deg); opacity:0; } 100% { transform:none; opacity:1; } }
+  .badge svg, .badge canvas { position:relative; width:72px; height:72px; display:block; filter:drop-shadow(0 0 10px var(--glow)); }
+  .badge canvas { width:84px; height:84px; image-rendering:pixelated; }
+  .badge .ic { animation:bob 2.8s ease-in-out .8s infinite; }
+  @keyframes bob { 50% { transform:translateY(-3px); } }
+  .lid { transform-box:fill-box; transform-origin:50% 0; animation:blink 5.5s 1.6s infinite; transform:scaleY(.18); }
+  @keyframes blink { 0%, 4%, 100% { transform:scaleY(.18); } 2% { transform:scaleY(1); } }
+
+  .body { position:relative; z-index:2; flex:1; min-width:0; }
+  .kicker { font-family:var(--ui); font-weight:700; font-size:13.5px; letter-spacing:.2em; color:var(--hi); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    text-shadow:0 0 12px var(--glow); }
+  .user { font-family:var(--head); font-weight:900; font-size:36px; line-height:1.12; margin-top:6px; color:var(--bone); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    text-shadow:0 3px 0 #030504; letter-spacing:.02em; }
+  .detail { font-family:var(--ui); font-weight:700; font-size:15px; letter-spacing:.16em; color:var(--bone2); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .detail b { color:var(--hi); font-weight:700; }
+  .msg { font-family:var(--flavor); font-style:italic; font-size:19px; line-height:1.3; color:rgba(216,213,194,.88); margin-top:8px; padding-left:12px;
+    border-left:2px solid var(--acc); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  html.pixel .kicker { font-size:15px; letter-spacing:.2em; }
+  html.pixel .user { font-weight:700; font-size:36px; text-shadow:0 4px 0 #030504; }
+  html.pixel .detail { font-size:16px; letter-spacing:.12em; }
+  html.pixel .msg { font-style:normal; font-size:17px; font-weight:500; }
+  .chip { display:inline-block; vertical-align:2px; margin-left:10px; font-family:var(--ui); font-weight:700; font-size:10.5px; line-height:14px; letter-spacing:.12em; padding:0 5px;
+    color:var(--bone2); border:1px solid rgba(154,163,146,.45); }
+  .chip.yt { color:#e8806f; border-color:rgba(212,72,63,.55); }
+
+  .bar { position:absolute; left:8px; right:8px; bottom:8px; height:3px; background:rgba(0,0,0,.45); z-index:2; }
+  .bar i { position:absolute; inset:0; background:linear-gradient(90deg, var(--acc), var(--hi)); transform-origin:0 50%; box-shadow:0 0 8px var(--glow);
+    animation:drain var(--dur,5.5s) linear both; }
+  @keyframes drain { from { transform:scaleX(1); } to { transform:scaleX(0); } }
+
+  /* tiny stalactites hanging under the card, one sheds a drip */
+  .stal { position:absolute; top:100%; width:18px; height:22px; background:linear-gradient(90deg, #223026, #101812); clip-path:polygon(0 0, 100% 0, 55% 100%); margin-top:-2px; }
+  html.pixel .stal { clip-path:polygon(0 0, 100% 0, 100% 6px, 78% 6px, 78% 12px, 61% 12px, 61% 22px, 44% 22px, 44% 12px, 22% 12px, 22% 6px, 0 6px); }
+  .stal.a { left:16%; } .stal.b { left:71%; width:12px; height:15px; }
+  .drip { position:absolute; top:calc(100% + 18px); left:calc(16% + 9px); width:4px; height:7px; border-radius:50% 50% 50% 50% / 30% 30% 70% 70%; background:var(--iceHi); opacity:0;
+    animation:drip 1.4s ease-in 1.4s 2; }
+  html.pixel .drip { border-radius:0; }
+  @keyframes drip { 0% { opacity:0; transform:translateY(0) scaleY(.4); } 15% { opacity:.85; transform:translateY(0) scaleY(1); } 100% { opacity:0; transform:translateY(70px); } }
+
+  /* burst particles from the badge */
+  .fx { position:absolute; left:66px; top:50%; width:0; height:0; z-index:4; pointer-events:none; }
+  .p { position:absolute; left:-4px; top:-4px; width:7px; height:7px; border-radius:50%; background:var(--hi); box-shadow:0 0 8px var(--glow); opacity:0;
+    animation:burst var(--t,.95s) cubic-bezier(.15,.7,.3,1) var(--d,.18s) both; }
+  html.pixel .p { border-radius:0; box-shadow:none; }
+  @keyframes burst { 0% { opacity:1; transform:translate(0,0) scale(1); } 45% { opacity:1; } 100% { opacity:0; transform:translate(var(--dx), var(--dy)) scale(.3); } }
+  .alert[data-k="raid"] .p { background:#ffb15e; }
+
+  /* ?hold=1: settle everything, freeze the burst mid-flight for a nicer still */
+  .hold .alert, .hold .badge, .hold .shine { animation:none; }
+  .hold .shine { transform:translateX(110%); }
+  .hold .p { animation-delay:-.2s !important; animation-play-state:paused; }
+  .hold .bar i { animation-delay:-2.2s; animation-play-state:paused; }
+  .hold .drip { animation:none; }
+</style>
+</head>
+<body>
+<div id="wrap"></div>
+<script>
+(function () {
+  'use strict';
+  const q = new URLSearchParams(location.search);
+  let saved = null; try { saved = JSON.parse(localStorage.getItem('smeagol.style')); } catch (_) {}
+  const okStyle = v => v === 'pixel' || v === 'cartoon';
+  const PIXEL = (okStyle(q.get('style')) ? q.get('style') : okStyle(saved) ? saved : 'pixel') === 'pixel';
+  if (PIXEL) document.documentElement.classList.add('pixel');
+  const HOLD = q.get('hold') === '1';
+  const SOUND = q.get('sound') !== '0' && q.get('sfx') !== '0';
+  const VOL = Math.max(0, Math.min(1, parseFloat(q.get('vol') || '0.5')));
+  const POS = q.get('pos') || 'top';
+  const TOP = parseFloat(q.get('y') || '40');
+  const GAP = 650;
+  if (q.get('bg') === '1') document.body.classList.add('bg');
+  if (HOLD) document.body.classList.add('hold');
+  const wrap = document.getElementById('wrap');
+  if (POS === 'left' || POS === 'right') wrap.classList.add(POS);
+
+  function fit() {
+    const s = parseFloat(q.get('scale')) || Math.max(0.5, innerHeight / 1080);
+    const tx = POS === 'left' || POS === 'right' ? '0' : '-50%';
+    wrap.style.transform = `translateX(${tx}) scale(${s})`;
+    wrap.style.top = (TOP * s) + 'px';
+  }
+  fit(); addEventListener('resize', fit);
+
+  // ── icons (64×64) ─────────────────────────────────────────────────────
+  const GOLD = `<linearGradient id="g{id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff0b8"/><stop offset=".28" stop-color="#ffd978"/><stop offset=".62" stop-color="#e8b84b"/><stop offset="1" stop-color="#6e4c12"/></linearGradient>`;
+  const ring = (cx, cy, rx, ry, rot, id, w = 7) =>
+    `<g transform="rotate(${rot} ${cx} ${cy})"><ellipse cx="${cx + 1.5}" cy="${cy}" rx="${rx - 1}" ry="${ry - 1}" fill="none" stroke="#5e420f" stroke-width="${w + 1.5}"/>` +
+    `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="url(#g${id})" stroke-width="${w}"/>` +
+    `<path d="M${cx - rx * 0.92} ${cy - ry * 0.38} A${rx} ${ry} 0 0 1 ${cx - rx * 0.15} ${cy - ry * 0.99}" fill="none" stroke="#fff8dc" stroke-width="2" stroke-linecap="round"/></g>`;
+  const star = (x, y, r, c = '#fff6d6') => `<path d="M${x} ${y - r} L${x + r * .16} ${y - r * .16} L${x + r} ${y} L${x + r * .16} ${y + r * .16} L${x} ${y + r} L${x - r * .16} ${y + r * .16} L${x - r} ${y} L${x - r * .16} ${y - r * .16}Z" fill="${c}"/>`;
+  const ICONS = {
+    eye: (id) => `<svg viewBox="0 0 64 64" class="ic"><defs><radialGradient id="i${id}" cx=".45" cy=".42" r=".6"><stop offset="0" stop-color="#e8f9fd"/><stop offset=".45" stop-color="#7ec8e3"/><stop offset=".9" stop-color="#2f7290"/><stop offset="1" stop-color="#173f50"/></radialGradient>
+        <radialGradient id="s${id}" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#f2fbfd"/><stop offset=".6" stop-color="#bfe4f0"/><stop offset="1" stop-color="#5d93a8"/></radialGradient>
+        <clipPath id="c${id}"><ellipse cx="32" cy="33" rx="25" ry="21"/></clipPath></defs>
+      <ellipse cx="32" cy="33" rx="25" ry="21" fill="url(#s${id})"/>
+      <g clip-path="url(#c${id})"><circle cx="33" cy="35" r="13.5" fill="url(#i${id})"/><circle cx="33" cy="35" r="5" fill="#030505"/>
+        <circle cx="28" cy="30" r="3.6" fill="#fff"/><circle cx="37.5" cy="39.5" r="1.5" fill="#fff" opacity=".7"/>
+        <rect class="lid" x="5" y="10" width="54" height="46" fill="#1d2a22"/></g>
+      <ellipse cx="32" cy="33" rx="25" ry="21" fill="none" stroke="#040605" stroke-width="2.6"/></svg>`,
+    ring: (id) => `<svg viewBox="0 0 64 64" class="ic"><defs>${GOLD.replace('{id}', id)}</defs>${ring(32, 33, 15, 21, -14, id)}${star(19, 15, 7)}</svg>`,
+    rings: (id) => `<svg viewBox="0 0 64 64" class="ic"><defs>${GOLD.replace('{id}', id)}</defs>${ring(17, 40, 9, 12, -20, id, 5)}${ring(47, 40, 9, 12, 16, id, 5)}${ring(32, 30, 13, 18, -8, id, 6.5)}${star(52, 14, 6)}${star(12, 18, 4)}</svg>`,
+    coin: (id) => `<svg viewBox="0 0 64 64" class="ic"><defs>${GOLD.replace('{id}', id)}</defs>
+      <ellipse cx="38" cy="47" rx="19" ry="7" fill="#6e4c12"/><ellipse cx="38" cy="44" rx="19" ry="7" fill="url(#g${id})"/><ellipse cx="38" cy="44" rx="12" ry="4.2" fill="none" stroke="#8a6418" stroke-width="1.6"/>
+      ${ring(25, 29, 13, 18, -16, id, 6.5)}${star(50, 16, 6)}</svg>`,
+    crystal: (id) => `<svg viewBox="0 0 64 64" class="ic"><defs><linearGradient id="k${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f1ebff"/><stop offset=".4" stop-color="#b79cf0"/><stop offset="1" stop-color="#4b3584"/></linearGradient></defs>
+      <path d="M20 56 L14 34 L21 22 L27 34 L25 56Z" fill="url(#k${id})" stroke="#1a1030" stroke-width="2"/>
+      <path d="M44 56 L40 30 L47 18 L54 31 L50 56Z" fill="url(#k${id})" stroke="#1a1030" stroke-width="2"/>
+      <path d="M26 57 L24 24 L33 6 L42 24 L39 57Z" fill="url(#k${id})" stroke="#1a1030" stroke-width="2"/>
+      <path d="M33 6 L33 57 M24 24 L33 30 L42 24" fill="none" stroke="#f6f0ff" stroke-width="1.4" opacity=".55"/>
+      <path d="M10 58 H56" stroke="#223026" stroke-width="4" stroke-linecap="round"/>${star(50, 10, 5, '#f3eeff')}</svg>`,
+    flame: (id) => `<svg viewBox="0 0 64 64" class="ic"><defs><radialGradient id="f${id}" cx=".5" cy=".75" r=".75"><stop offset="0" stop-color="#fff3c4"/><stop offset=".35" stop-color="#ffc27a"/><stop offset=".7" stop-color="#ff8a3d"/><stop offset="1" stop-color="#9b2f12"/></radialGradient></defs>
+      <path d="M32 6 C36 18 48 24 47 39 C46 50 39 57 32 57 C24 57 17 50 17 40 C17 31 23 27 25 19 C28 25 29 28 32 30 C33 22 31 14 32 6Z" fill="url(#f${id})" stroke="#3a1206" stroke-width="2"/>
+      <path d="M32 33 C35 39 40 42 39 48 C38 53 35 55 32 55 C28 55 25 52 25 48 C25 43 30 41 32 33Z" fill="#fff1c7" opacity=".85"/>
+      <circle cx="49" cy="17" r="2.2" fill="#ffc27a"/><circle cx="14" cy="24" r="1.6" fill="#ff8a3d"/><circle cx="53" cy="30" r="1.3" fill="#ffd978"/></svg>`,
+  };
+  const iconCache = {};
+  // pixel style: rasterise the vector icon into a 28px buffer, hard-threshold alpha and add a 1px dark outline
+  function pixelIcon(name) {
+    if (iconCache[name]) return Promise.resolve(iconCache[name]);
+    return new Promise(res => {
+      const svg = ICONS[name]('p' + name).replace(' class="ic"', ' xmlns="http://www.w3.org/2000/svg" width="64" height="64"').replace(/<rect class="lid"[^>]*\/>/, '<rect x="5" y="10" width="54" height="9" fill="#1d2a22"/>');
+      const img = new Image();
+      img.onload = () => {
+        const N = 28, c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d');
+        x.drawImage(img, 0, 0, N, N);
+        const d = x.getImageData(0, 0, N, N), a = d.data, solid = new Uint8Array(N * N);
+        for (let i = 0; i < N * N; i++) { solid[i] = a[i * 4 + 3] > 100 ? 1 : 0; a[i * 4 + 3] = solid[i] ? 255 : 0; }
+        for (let y = 0; y < N; y++) for (let x2 = 0; x2 < N; x2++) {
+          const i = y * N + x2; if (solid[i]) continue;
+          if ((x2 > 0 && solid[i - 1]) || (x2 < N - 1 && solid[i + 1]) || (y > 0 && solid[i - N]) || (y < N - 1 && solid[i + N])) { a[i * 4] = 4; a[i * 4 + 1] = 6; a[i * 4 + 2] = 5; a[i * 4 + 3] = 255; }
+        }
+        x.putImageData(d, 0, 0); iconCache[name] = c; res(c);
+      };
+      img.onerror = () => res(null);
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    });
+  }
+
+  // ── alert types ───────────────────────────────────────────────────────
+  const P = {
+    follow:    { icon: 'eye',     kicker: 'A NEW WATCHER IN THE DARK', detail: 'NEW FOLLOWER',     chip: 'TW', sfx: 'eye' },
+    yt_sub:    { icon: 'eye',     kicker: 'A NEW WATCHER IN THE DARK', detail: 'NEW SUBSCRIBER',   chip: 'YT', sfx: 'eye' },
+    sub:       { icon: 'ring',    kicker: 'PRECIOUS! NEW SUBSCRIBER', detail: 'NEW SUBSCRIBER',  chip: 'TW', sfx: 'ring' },
+    gift:      { icon: 'rings',   kicker: 'GIFTS FOR THE PRECIOUS',    detail: 'GIFTED SUBS',      chip: 'TW', sfx: 'ring' },
+    superchat: { icon: 'coin',    kicker: 'SHINY TREASURE, PRECIOUS',  detail: 'SUPER CHAT',       chip: 'YT', sfx: 'ring' },
+    bits:      { icon: 'crystal', kicker: 'SHINY CAVE CRYSTALS!',      detail: 'BITS',             chip: 'TW', sfx: 'crystal' },
+    raid:      { icon: 'flame',   kicker: 'THE CAVE IS INVADED!',      detail: 'RAID',             chip: 'TW', sfx: 'raid' },
+  };
+  const ALIAS = { follower: 'follow', twitch_follow: 'follow', subscription: 'sub', subscribe: 'sub', resub: 'sub', member: 'sub', membership: 'sub', new_member: 'sub',
+    gift_sub: 'gift', giftsub: 'gift', sub_gift: 'gift', gifted: 'gift', community_gift: 'gift', gift_bomb: 'gift', cheer: 'bits', bit: 'bits',
+    host: 'raid', super_chat: 'superchat', supersticker: 'superchat', super_sticker: 'superchat', youtube_sub: 'yt_sub', ytsub: 'yt_sub', yt_subscriber: 'yt_sub' };
+  const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  let uid = 0;
+
+  async function build(ev) {
+    let key = String(ev.type || 'follow').toLowerCase().replace(/[\s-]/g, '_');
+    key = P[key] ? key : (ALIAS[key] || 'follow');
+    const p = P[key];
+    const detail = String(ev.detail || p.detail).toUpperCase();
+    const chip = /\bYT\b|YOUTUBE|SUPER ?CHAT|MEMBER/.test(detail) ? 'YT' : p.chip;
+    let dur = Number(ev.duration) || 5500; if (dur > 0 && dur <= 30) dur *= 1000; dur = Math.max(3000, Math.min(12000, dur));
+    const id = 'a' + (++uid);
+    let icon = ICONS[p.icon](id);
+    const el = document.createElement('div');
+    el.className = 'alert'; el.dataset.k = key; el.style.setProperty('--dur', dur + 'ms');
+    // highlight numbers in the detail line (500 BITS, 42 VIEWERS, $10.00 …)
+    const detailHtml = esc(detail).replace(/[$€£¥]?\d[\d.,]*/g, '<b>$&</b>');
+    let parts = '';
+    const n = key === 'raid' ? 16 : key === 'follow' || key === 'yt_sub' ? 10 : 14;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.4, r = 70 + Math.random() * 70;
+      let dx = Math.cos(a) * r, dy = Math.sin(a) * r * 0.75;
+      if (key === 'raid') { dx = (Math.random() - 0.5) * 120; dy = -60 - Math.random() * 110; }
+      parts += `<i class="p" style="--dx:${dx.toFixed(1)}px;--dy:${dy.toFixed(1)}px;--d:${(0.16 + Math.random() * 0.2).toFixed(2)}s;--t:${(0.8 + Math.random() * 0.5).toFixed(2)}s"></i>`;
+    }
+    el.innerHTML =
+      `<i class="stal a"></i><i class="stal b"></i><i class="drip"></i>` +
+      `<div class="card"><div class="shine"></div><i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>` +
+      `<div class="badge"></div>` +
+      `<div class="body"><div class="kicker">${esc(p.kicker)}</div><div class="user">${esc(String(ev.user || 'SOMEONE'))}</div>` +
+      `<div class="detail">${detailHtml}<span class="chip ${chip === 'YT' ? 'yt' : ''}">${chip}</span></div>${ev.message ? `<div class="msg">“${esc(String(ev.message).slice(0, 220))}”</div>` : ''}</div>` +
+      `<div class="bar"><i></i></div></div><div class="fx">${parts}</div>`;
+    const badge = el.querySelector('.badge');
+    if (PIXEL) { const c = await pixelIcon(p.icon); if (c) { const cc = document.createElement('canvas'); cc.width = cc.height = 28; cc.className = 'ic'; cc.getContext('2d').drawImage(c, 0, 0); badge.appendChild(cc); } else badge.innerHTML = icon; }
+    else badge.innerHTML = icon;
+    return { el, dur, key, sfx: p.sfx };
+  }
+
+  // ── Web Audio chimes through a shared little cave-echo bus ────────────
+  let AC = null, BUS = null;
+  function bus() {
+    if (BUS) return BUS;
+    const a = AC, out = a.createGain(); out.gain.value = VOL;
+    const comp = a.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
+    out.connect(comp); comp.connect(a.destination);
+    const dl = a.createDelay(1), fb = a.createGain(), lp = a.createBiquadFilter(), wet = a.createGain();
+    dl.delayTime.value = 0.21; fb.gain.value = 0.34; lp.type = 'lowpass'; lp.frequency.value = 2400; wet.gain.value = 0.42;
+    out.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(wet); wet.connect(comp);
+    return (BUS = out);
+  }
+  function chime(kind) {
+    if (!SOUND || VOL <= 0) return;
+    try {
+      if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)();
+      if (AC.state === 'suspended') AC.resume();
+      const a = AC, out = bus(), t = a.currentTime + 0.03;
+      const tone = (f, at, len, type, g, f2) => {
+        const o = a.createOscillator(), e = a.createGain(); o.type = type; o.frequency.setValueAtTime(f, at);
+        if (f2) o.frequency.exponentialRampToValueAtTime(f2, at + len * 0.8);
+        e.gain.setValueAtTime(0.0001, at); e.gain.exponentialRampToValueAtTime(g, at + 0.008); e.gain.exponentialRampToValueAtTime(0.0001, at + len);
+        o.connect(e); e.connect(out); o.start(at); o.stop(at + len + 0.05);
+      };
+      if (kind === 'eye') {            // airy, curious — a glint of pale light
+        tone(1318.5, t, 0.55, 'sine', 0.16); tone(1975.5, t + 0.12, 0.75, 'sine', 0.11); tone(2637, t + 0.24, 0.6, 'sine', 0.045);
+      } else if (kind === 'ring') {    // golden bell arpeggio with a soft inharmonic shimmer
+        [1046.5, 1318.5, 1568, 2093].forEach((f, i) => { tone(f, t + i * 0.085, 1.15, 'sine', 0.13 - i * 0.015); tone(f * 2.76, t + i * 0.085, 0.32, 'sine', 0.025); });
+      } else if (kind === 'crystal') { // dripping cave crystals
+        const pent = [2093, 2349, 2637, 3136, 3520, 4186];
+        for (let i = 0; i < 8; i++) tone(pent[(Math.random() * pent.length) | 0], t + i * 0.05 + Math.random() * 0.02, 0.26, 'triangle', 0.07);
+        tone(1046.5, t, 0.6, 'sine', 0.06);
+      } else if (kind === 'raid') {    // deep drum + low horn swell
+        tone(140, t, 0.45, 'sine', 0.55, 42); tone(120, t + 0.32, 0.4, 'sine', 0.4, 40);
+        const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(380, t); lp.frequency.linearRampToValueAtTime(1100, t + 0.7); lp.connect(out);
+        for (const f of [110, 164.8, 220]) { const o = a.createOscillator(), e = a.createGain(); o.type = 'sawtooth'; o.frequency.value = f;
+          e.gain.setValueAtTime(0.0001, t + 0.1); e.gain.exponentialRampToValueAtTime(0.05, t + 0.5); e.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+          o.connect(e); e.connect(lp); o.start(t + 0.1); o.stop(t + 1.4); }
+      }
+    } catch (_) {}
+  }
+
+  // ── FIFO queue ────────────────────────────────────────────────────────
+  const queue = []; let busy = false, ready = false;
+  function enqueue(ev) { if (!ev || typeof ev !== 'object') return; queue.push(ev); if (ready && !busy) next(); }
+  async function next() {
+    if (!queue.length) { busy = false; return; }
+    busy = true;
+    const A = await build(queue.shift());
+    wrap.innerHTML = ''; wrap.appendChild(A.el);
+    // long names shrink before they truncate
+    const u = A.el.querySelector('.user'); let fs = parseFloat(getComputedStyle(u).fontSize);
+    while (u.scrollWidth > u.clientWidth + 1 && fs > 24) { fs -= 2; u.style.fontSize = fs + 'px'; }
+    chime(A.sfx);
+    if (HOLD) return;
+    setTimeout(() => A.el.classList.add('out'), A.dur - 400);
+    setTimeout(() => { A.el.remove(); setTimeout(next, GAP); }, A.dur);
+  }
+
+  // ── live feed (server.js SSE, fed by Streamer.bot / dashboard test buttons) ──
+  try {
+    if (location.protocol.startsWith('http')) {
+      const es = new EventSource('/api/events');
+      es.addEventListener('alert', e => { try { enqueue(JSON.parse(e.data)); } catch (_) {} });
+    }
+  } catch (_) {}
+
+  const SAMPLES = {
+    follow:    { type: 'follow',    user: 'Deagol_Fishes',   detail: 'NEW TWITCH FOLLOWER' },
+    yt_sub:    { type: 'yt_sub',    user: 'MistyMountainMoe', detail: 'NEW YOUTUBE SUBSCRIBER' },
+    sub:       { type: 'sub',       user: 'BilbosBackpack',  detail: 'TIER 1 SUB · 3 MONTHS', message: 'Precious stream, we loves it!' },
+    gift:      { type: 'gift',      user: 'GoldenPerch',     detail: 'GIFTED 5 SUBSCRIPTIONS' },
+    bits:      { type: 'bits',      user: 'CaveGlimmer',     detail: '500 BITS', message: 'Shiny shiny crystals for you' },
+    superchat: { type: 'superchat', user: 'RiddlesInTheDark', detail: '$10.00 SUPER CHAT', message: 'What has it got in its pocketses?' },
+    raid:      { type: 'raid',      user: 'OrcishRaidParty', detail: 'RAIDING WITH 42 VIEWERS' },
+  };
+  const test = (q.get('test') || '').toLowerCase();
+  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => {
+    ready = true;
+    if (test === 'all') Object.values(SAMPLES).forEach(s => queue.push(s));
+    else if (test) queue.push(SAMPLES[test] || SAMPLES[ALIAS[test]] || SAMPLES.sub);
+    if (queue.length && !busy) next();
+    window.__alert = { enqueue, samples: SAMPLES };
+  });
+})();
+</script>
+</body>
+</html>

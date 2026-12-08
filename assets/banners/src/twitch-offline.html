@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Twitch Offline Screen</title>
+<style>
+@font-face { font-family: 'Cinzel'; src: url('fonts/Cinzel.woff2') format('woff2'); font-weight: 400 900; font-display: block; }
+@font-face { font-family: 'Cormorant Garamond'; src: url('fonts/CormorantGaramond-Italic.woff2') format('woff2'); font-style: italic; font-weight: 300 700; font-display: block; }
+html,body{margin:0;background:#080c09;overflow:hidden}canvas{display:block}
+</style></head>
+<body><canvas id="c" width="1920" height="1080"></canvas>
+<script src="common.js"></script>
+<script>
+// Twitch offline screen 1920×1080
+boot(async () => {
+  await Promise.all([document.fonts.load('700 160px Cinzel'), document.fonts.load('italic 500 56px "Cormorant Garamond"')]);
+  const W = 1920, H = 1080, cv = document.getElementById('c'), g = cv.getContext('2d');
+  const img = await loadImg('sprites/off.png');
+  const tex = stoneTexture(W, H, 201, { scale: 130, light: '#1a2620', hi: '#2c3b33' });
+  const tex2 = stoneTexture(W, H, 213, { scale: 60, veins: 0.1 });
+
+  // back wall
+  g.drawImage(tex, 0, 0);
+  g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = 0.45; g.drawImage(tex2, 0, 0, W, H / 3.2, 0, 0, W, H); g.restore();
+  const amb = g.createRadialGradient(640, 560, 40, 760, 540, 1300);
+  amb.addColorStop(0, 'rgba(56,90,80,0.34)'); amb.addColorStop(0.35, 'rgba(20,32,27,0.18)'); amb.addColorStop(0.7, 'rgba(3,5,4,0.5)'); amb.addColorStop(1, 'rgba(1,2,1,0.9)');
+  g.fillStyle = amb; g.fillRect(0, 0, W, H);
+  shaft(g, 560, 40, 120, 460, 860, 0.12, 0.12);
+  shaft(g, 860, 60, 60, 240, 700, -0.08, 0.06);
+
+  { const R = rng(25);
+    for (let i = 0; i < 26; i++) { const x = R() * W, len = 140 + R() * 240, wd = 30 + R() * 50;
+      stalactite(g, x, 70 + R() * 90, len, wd, 500 + i, { fog: 0.55, fogColor: 'rgba(34,52,46,0.55)', lit: '#3d5249', mid: '#1a2520', rim: 0.25, dripScale: 0.7, tex: tex2 }); } }
+  mist(g, 0, W, 420, 90, 23, 0.045);
+  { const R = rng(29), pts = [[-50, 890]]; let y = 850;
+    for (let x = -50; x <= W + 50; x += 22 + R() * 30) { y = clamp(y + (R() - 0.5) * 16, 834, 866); pts.push([x, y - (R() < 0.1 ? 14 + R() * 20 : 0)]); }
+    pts.push([W + 50, 890]);
+    rock(g, pts, { box: [0, 820, 0, 890], lit: '#1c2822', mid: '#0f1713', dark: '#080c0a', tex: tex2, texAlpha: 0.5, rimPts: pts.slice(1, -1), rims: [[C.ice, 0.13, 1.4]] });
+    for (let i = 0; i < 12; i++) { const x = 40 + R() * (W - 80); if (x > 1150) continue; const hh = 40 + R() * 90, ww = 14 + R() * 22, b0 = 860, lean = (R() - 0.5) * ww * 0.6;
+      const p = [[x - ww, b0], [x - ww * 0.55, b0 - hh * 0.45], [x - ww * 0.22 + lean, b0 - hh * 0.92], [x + lean, b0 - hh], [x + ww * 0.25 + lean, b0 - hh * 0.85], [x + ww * 0.6, b0 - hh * 0.4], [x + ww, b0]];
+      rock(g, p, { box: [x - ww, 0, x + ww, 0], lit: '#26352e', mid: '#111915', dark: '#080c0a', tex: tex2, texAlpha: 0.4, rimPts: p.slice(1, 5), rims: [[C.ice, 0.2, 1.5]] }); } }
+  mist(g, 0, W, 850, 36, 24, 0.06);
+
+  // ── Sméagol, deep in the shadows on the right — only the huge pale eyes really catch the light
+  const s = 0.80, X0 = 950, Y0 = -78;
+  const EY = [[590, 628, 122], [900, 690, 122]];
+  const sm = litSmeagol(img, s, {
+    grade: 'rgba(14,34,38,0.30)',
+    shade: { x: 745, y: 660, r0: 60, r1: 640, a0: 0.66, a1: 0.97 },
+    side: { x0: 950, x1: 1350, a: 0.6 },
+    eyes: EY, eyeRestore: 0.95,
+    rim: { dx: 8, dy: 4, a: 0.55, col: '#8fd0e6', mask: [0, 0, 900, 0] },
+    fade: [1000, 1180],
+  });
+  g.drawImage(sm, X0, Y0);
+  eyeGlow(g, EY, s, X0, Y0, 1.7);
+
+  // ceiling + near stalactites framing him and the title
+  ceiling(g, W, 60, 36, 231, tex, { bias: x => 90 * Math.pow(Math.abs(x - 700) / 1200, 2), rim: 0.16, edge: '#16211c', edge2: '#2a3a32', texAlpha: 0.7 });
+  { const S = [[60, 100, 420, 130], [190, 80, 270, 74], [330, 70, 180, 48], [470, 66, 120, 34], [760, 62, 110, 30], [960, 64, 170, 40], [1110, 70, 260, 60], [1240, 70, 150, 42], [1830, 90, 380, 120]];
+    S.forEach(([x, t, l, w], i) => stalactite(g, x, t, l, w, 600 + i, { tex: tex2, rim: 0.45, lit: '#506a5d', mid: '#1b2721', dark: '#060908' })); }
+
+  // ── title block
+  const TX = 610;
+  glow(g, TX, 470, 640, '#5fa7b8', 0.06, 'screen');
+  engraveText(g, 'OFFLINE', TX, 500, { size: 168, family: 'Cinzel', weight: 700, spacing: 22, tex: tex2, texX: TX - 800, texY: 0, groove: C.gold, glow: 'rgba(126,200,227,0.55)' });
+  // ornament: thin rules + a tiny ring
+  g.save();
+  const oy = 556;
+  for (const dir of [-1, 1]) {
+    const x0 = TX + dir * 44, x1 = TX + dir * 400, lg = g.createLinearGradient(x0, 0, x1, 0);
+    lg.addColorStop(0, rgba(C.gold, 0.85)); lg.addColorStop(1, rgba(C.gold, 0));
+    g.strokeStyle = lg; g.lineWidth = 2; g.beginPath(); g.moveTo(x0, oy); g.lineTo(x1, oy); g.stroke();
+    g.fillStyle = rgba(C.gold, 0.8); g.beginPath(); const dx = TX + dir * 60; g.moveTo(dx - 5, oy); g.lineTo(dx, oy - 5); g.lineTo(dx + 5, oy); g.lineTo(dx, oy + 5); g.closePath(); g.fill();
+  }
+  g.restore();
+  ring(g, TX, oy, 17, { tilt: 0.42, thick: 0.3, haloR: 4, haloA: 0.6, glintR: 1.4, glintA: 0.7 });
+  g.save();
+  g.font = 'italic 500 58px "Cormorant Garamond"'; g.textAlign = 'center'; g.letterSpacing = '9px';
+  g.shadowColor = 'rgba(126,200,227,0.55)'; g.shadowBlur = 22; g.fillStyle = '#bfe6f2';
+  g.fillText('BACK IN THE CAVE...', TX + 4, 636);
+  g.shadowBlur = 0; g.fillStyle = 'rgba(232,248,252,0.92)'; g.fillText('BACK IN THE CAVE...', TX + 4, 636);
+  g.restore();
+
+  // the Precious glinting on a stone at the water's edge
+  const ringX = 1050, ringY = 842;
+  glow(g, ringX, ringY, 380, C.gold, 0.08);
+  { const p = [[ringX - 120, 880], [ringX - 96, 856], [ringX - 40, 846], [ringX + 30, 846], [ringX + 92, 856], [ringX + 120, 880]];
+    rock(g, p, { box: [ringX - 100, 840, ringX + 60, 880], lit: '#6b5f3a', mid: '#262a20', dark: '#0b0e0c', tex: tex2, texAlpha: 0.7, rough: 5, seed: 15, facets: 51, bounds: [ringX - 120, 846, ringX + 120, 880], fs: 30, flk: '#c9b47a', nc: 4, rimPts: p.slice(1, 5), rims: [[C.gold, 0.5, 2], ['#fff1c4', 0.2, 1]] }); }
+  ring(g, ringX, ringY - 12, 34, { tilt: 0.34, rot: -0.05, thick: 0.28, haloR: 5, haloA: 0.8, inscription: true, glintR: 1.3 });
+
+  // pool
+  const YL = 872;
+  water(g, W, H, YL, 241, { amp: 5, refl: 0.62, glints: 120, ripples: [{ x: 1300, y: YL + 40, r: 200, a: 0.2 }, { x: ringX, y: YL + 14, r: 120, a: 0.2 }, { x: 330, y: YL + 80, r: 150, a: 0.14 }] });
+  mist(g, 0, W, YL - 4, 30, 28, 0.07);
+  star(g, ringX + 22, ringY - 6, 54, 0.75);
+
+  motes(g, 110, [0, 120, W, 880], 261, { r: 2, a: 0.45, goldFrac: 0.15 });
+  vignette(g, W, H, 820, 520, 520, 1250, 0.8);
+  grain(g, W, H, 25, 0.06);
+});
+</script></body></html>

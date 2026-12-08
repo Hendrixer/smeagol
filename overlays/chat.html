@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sméagol — Chat</title>
+<link rel="icon" href="data:,">
+<!--
+  SMÉAGOL // CHAT · transparent OBS Browser Source (suggested 440×760; newest message at the bottom)
+  URL: http://127.0.0.1:8788/overlays/chat.html?channel=YOUR_TWITCH_NAME
+
+  Twitch:   anonymous read-only IRC over WebSocket (justinfan, no login / token) when ?channel= is given
+  YouTube:  EventSource('/api/events') → `event: yt_chat` { id, author, text, badges[] }  ·  `yt_delete` { id }
+  Params
+    ?channel=name     Twitch channel to read (omit = YouTube/SSE only)
+    ?fade=25          seconds before a message fades out (0 = messages stay)
+    ?max=16           max messages on screen
+    ?demo=1           four sample messages (layout preview, works offline)
+    ?emotes=0         show Twitch emote names as gold text instead of images
+    ?usercolors=1     use viewers' Twitch name colours (default: on-brand bone)
+    ?style=pixel|cartoon   (default: whatever the avatar last used, else pixel)
+    ?scale=1          size multiplier (e.g. 2 for a 4K canvas)
+    ?bg=1             dark preview backdrop (never use in OBS)
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@500;700;800&family=Cinzel:wght@700;900&family=Pixelify+Sans:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --void:#080c09; --deep:#0d130f; --stone:#162019; --stone2:#223026;
+    --bone:#d8d5c2; --bone2:#9aa392; --ice:#7ec8e3; --iceHi:#bce8f7; --gold:#e8b84b; --goldHi:#ffd978; --amethyst:#b79cf0; --blood:#d4483f;
+    --name:'Cinzel',Georgia,serif; --text:'Alegreya Sans','Segoe UI',sans-serif; --ui:'Alegreya Sans','Segoe UI',sans-serif;
+  }
+  html.pixel { --name:'Pixelify Sans','Cascadia Mono',monospace; --text:'Pixelify Sans','Cascadia Mono',monospace; --ui:'Pixelify Sans','Cascadia Mono',monospace; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { width:100%; height:100%; overflow:hidden; background:transparent; -webkit-font-smoothing:antialiased; }
+  body.bg { background:radial-gradient(ellipse 90% 70% at 40% 60%, #17221b, #070a08 80%); }
+  #chat { position:absolute; left:0; top:0; width:100%; height:100%; transform-origin:0 0; display:flex; flex-direction:column; justify-content:flex-end;
+    padding:14px 14px 12px; gap:9px;
+    -webkit-mask-image:linear-gradient(to bottom, transparent 0%, #000 14%, #000 100%); mask-image:linear-gradient(to bottom, transparent 0%, #000 14%, #000 100%); }
+
+  .msg { --rc:rgba(154,163,146,.45); position:relative; flex:none; color:var(--bone);
+    background:linear-gradient(180deg, rgba(30,43,34,.86), rgba(11,16,12,.88));
+    border:1px solid rgba(216,213,194,.09); border-left:3px solid var(--rc); border-radius:4px;
+    padding:8px 13px 10px 12px; box-shadow:inset 0 1px 0 rgba(216,213,194,.06), 0 6px 16px rgba(0,0,0,.35);
+    animation:enter .26s cubic-bezier(.2,.9,.25,1.1) both; transition:opacity .5s ease, transform .5s ease; }
+  html.pixel .msg { border-radius:0; box-shadow:inset 0 2px 0 rgba(216,213,194,.05), 4px 4px 0 rgba(0,0,0,.45);
+    clip-path:polygon(0 0, calc(100% - 5px) 0, calc(100% - 5px) 5px, 100% 5px, 100% 100%, 5px 100%, 5px calc(100% - 5px), 0 calc(100% - 5px)); }
+  .msg::after { content:''; position:absolute; right:7px; bottom:6px; width:5px; height:5px; background:var(--rc); transform:rotate(45deg); opacity:.55; }
+  html.pixel .msg::after { transform:none; }
+  .msg.out { opacity:0; transform:translateX(-10px); }
+  .msg.host { --rc:var(--gold); background:linear-gradient(180deg, rgba(44,40,22,.88), rgba(14,15,9,.9)); border-color:rgba(232,184,75,.22); }
+  .msg.mod  { --rc:var(--ice); }
+  .msg.vip  { --rc:var(--amethyst); }
+  .msg.sub  { --rc:rgba(232,184,75,.6); }
+  @keyframes enter { 0% { opacity:0; transform:translateX(-14px); } 100% { opacity:1; transform:none; } }
+
+  .hd { display:flex; align-items:center; gap:7px; white-space:nowrap; margin-bottom:3px; line-height:18px; }
+  .plat { flex:none; font-family:var(--ui); font-weight:800; font-size:10.5px; letter-spacing:.1em; line-height:14px; padding:0 4px; border:1px solid; border-radius:2px; }
+  .plat.tw { color:var(--iceHi); border-color:rgba(126,200,227,.5); }
+  .plat.yt { color:#ee8a7c; border-color:rgba(212,72,63,.6); }
+  html.pixel .plat { border-radius:0; font-weight:700; font-size:11px; }
+  .tag { flex:none; font-family:var(--ui); font-weight:800; font-size:10.5px; letter-spacing:.12em; line-height:14px; padding:0 5px; border-radius:2px; color:var(--void); }
+  .tag.host { background:var(--gold); } .tag.mod { background:var(--ice); } .tag.vip { background:var(--amethyst); }
+  .tag.sub { background:transparent; color:var(--goldHi); box-shadow:inset 0 0 0 1px rgba(232,184,75,.65); }
+  html.pixel .tag { border-radius:0; font-weight:700; font-size:11px; }
+  .ring { flex:none; width:15px; height:15px; margin-right:-1px; filter:drop-shadow(0 0 4px rgba(255,217,120,.6)); }
+  .name { font-family:var(--name); font-weight:700; font-size:15px; letter-spacing:.04em; color:var(--bone); overflow:hidden; text-overflow:ellipsis; max-width:230px; }
+  .msg.host .name { color:var(--goldHi); }
+  html.pixel .name { font-size:16px; letter-spacing:.02em; }
+  .rule { flex:1; min-width:10px; height:1px; background:linear-gradient(90deg, rgba(154,163,146,.32), rgba(154,163,146,0)); }
+  .time { font-family:var(--ui); font-weight:500; font-size:11.5px; color:rgba(154,163,146,.75); letter-spacing:.06em; }
+
+  .tx { font-family:var(--text); font-weight:500; font-size:18px; line-height:1.36; color:var(--bone); overflow-wrap:anywhere; text-shadow:0 1px 0 rgba(0,0,0,.5); }
+  html.pixel .tx { font-size:17px; line-height:1.42; }
+  .tx.action { font-style:italic; color:rgba(216,213,194,.75); }
+  .tx .em { height:26px; vertical-align:-7px; margin:0 1px; }
+  .tx .emt, .tx .ment { color:var(--goldHi); }
+</style>
+</head>
+<body>
+<div id="chat"></div>
+<script>
+(function () {
+  'use strict';
+  const q = new URLSearchParams(location.search);
+  let saved = null; try { saved = JSON.parse(localStorage.getItem('smeagol.style')); } catch (_) {}
+  const okStyle = v => v === 'pixel' || v === 'cartoon';
+  if ((okStyle(q.get('style')) ? q.get('style') : okStyle(saved) ? saved : 'pixel') === 'pixel') document.documentElement.classList.add('pixel');
+  if (q.get('bg') === '1') document.body.classList.add('bg');
+  const CHANNEL = (q.get('channel') || '').toLowerCase().replace(/^#/, '').trim();
+  const MAX = Math.max(1, parseInt(q.get('max') || '16', 10));
+  const FADE = q.get('fade') === null ? 25 : Math.max(0, parseFloat(q.get('fade')) || 0);
+  const EMOTES = q.get('emotes') !== '0';
+  const USERCOLORS = q.get('usercolors') === '1';
+  const DEMO = q.get('demo') === '1';
+  const wrap = document.getElementById('chat');
+  const S = parseFloat(q.get('scale')) || 1;
+  if (S !== 1) { wrap.style.transform = `scale(${S})`; wrap.style.width = (100 / S) + '%'; wrap.style.height = (100 / S) + '%'; }
+
+  const RING = '<svg class="ring" viewBox="0 0 16 16"><ellipse cx="8" cy="8.4" rx="4.6" ry="5.8" fill="none" stroke="#6b4b14" stroke-width="3" transform="rotate(-14 8 8)"/><ellipse cx="7.7" cy="8.2" rx="4.6" ry="5.8" fill="none" stroke="#ffd978" stroke-width="2.2" transform="rotate(-14 8 8)"/></svg>';
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const pad2 = n => String(n).padStart(2, '0');
+  function parseTags(str) { const t = {}; if (!str) return t; for (const part of str.split(';')) { const i = part.indexOf('='); if (i !== -1) t[part.slice(0, i)] = part.slice(i + 1); } return t; }
+
+  // Twitch emote ranges index Unicode code points, not UTF-16 units.
+  function buildSegments(text, emoteTag) {
+    const cps = [...text], ranges = [];
+    if (emoteTag) for (const grp of emoteTag.split('/')) { const [id, locs] = grp.split(':'); if (!locs) continue;
+      for (const loc of locs.split(',')) { const [a, b] = loc.split('-').map(Number); ranges.push({ a, b, id }); } }
+    ranges.sort((x, y) => x.a - y.a);
+    const segs = []; let i = 0;
+    for (const r of ranges) { if (r.a > i) segs.push({ t: 'txt', v: cps.slice(i, r.a).join('') }); segs.push({ t: 'em', id: r.id, v: cps.slice(r.a, r.b + 1).join('') }); i = r.b + 1; }
+    if (i < cps.length) segs.push({ t: 'txt', v: cps.slice(i).join('') });
+    return segs;
+  }
+  function segHtml(segs) {
+    return segs.map(s => {
+      if (s.t === 'em') return EMOTES
+        ? `<img class="em" alt="${esc(s.v)}" src="https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(s.id)}/default/dark/2.0">`
+        : `<span class="emt">${esc(s.v)}</span>`;
+      return esc(s.v).replace(/(^|\s)(@[A-Za-z0-9_]{2,25})/g, '$1<span class="ment">$2</span>');
+    }).join('');
+  }
+
+  function addMessage({ id, uid, platform, author, text, color, badges, emotes, action }) {
+    const role = badges.includes('broadcaster') ? 'host' : badges.includes('moderator') ? 'mod' : badges.includes('vip') ? 'vip' : null;
+    const sub = badges.includes('subscriber') || badges.includes('founder') || badges.includes('member');
+    const el = document.createElement('div');
+    el.className = 'msg ' + (role || (sub ? 'sub' : ''));
+    if (id) el.dataset.id = id; if (uid) el.dataset.uid = uid;
+    let tags = `<span class="plat ${platform}">${platform === 'yt' ? 'YT' : 'TW'}</span>`;
+    if (role === 'host') tags += RING;
+    if (role) tags += `<span class="tag ${role}">${role.toUpperCase()}</span>`;
+    if (sub && role !== 'host') tags += `<span class="tag sub">${platform === 'yt' ? 'MEMBER' : 'SUB'}</span>`;
+    const d = new Date();
+    const nameStyle = USERCOLORS && color && role !== 'host' ? ` style="color:${esc(color)}"` : '';
+    el.innerHTML =
+      `<div class="hd">${tags}<span class="name"${nameStyle}>${esc(author)}</span><span class="rule"></span>` +
+      `<span class="time">${pad2(d.getHours())}:${pad2(d.getMinutes())}</span></div>` +
+      `<div class="tx${action ? ' action' : ''}">${segHtml(buildSegments(text, emotes))}</div>`;
+    wrap.appendChild(el);
+    while (wrap.children.length > MAX) wrap.removeChild(wrap.firstChild);
+    if (FADE > 0) setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 520); }, FADE * 1000);
+  }
+  function removeWhere(sel) { wrap.querySelectorAll(sel).forEach(n => n.remove()); }
+
+  // ── Twitch IRC (anonymous, read-only) ─────────────────────────────────
+  let ws, retry = 1500;
+  function connect() {
+    ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+    ws.onopen = () => {
+      retry = 1500;
+      ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
+      ws.send('PASS SCHMOOPIIE');
+      ws.send('NICK justinfan' + Math.floor(10000 + Math.random() * 89999));
+      ws.send('JOIN #' + CHANNEL);
+    };
+    ws.onmessage = (ev) => {
+      for (const line of ev.data.split('\r\n')) {
+        if (!line) continue;
+        if (line.startsWith('PING')) { ws.send('PONG :tmi.twitch.tv'); continue; }
+        let m = line.match(/^(?:@([^\s]+)\s+)?:([^!\s]+)![^\s]+\s+PRIVMSG\s+#[^\s]+\s+:(.*)$/);
+        if (m) {
+          const tags = parseTags(m[1]); let text = m[3], action = false;
+          if (text.startsWith('\x01ACTION ') && text.endsWith('\x01')) { text = text.slice(8, -1); action = true; }
+          const badges = (tags['badges'] || '').split(',').filter(Boolean).map(b => b.split('/')[0]);
+          addMessage({ id: tags['id'], uid: tags['user-id'], platform: 'tw', author: tags['display-name'] || m[2], text,
+            color: tags['color'] || '', badges, emotes: tags['emotes'] || '', action });
+          continue;
+        }
+        // moderation: honour deletes / timeouts / clears
+        m = line.match(/^(?:@([^\s]+)\s+)?:tmi\.twitch\.tv\s+(CLEARMSG|CLEARCHAT)\s+#[^\s]+(?:\s+:(.*))?$/);
+        if (m) {
+          const tags = parseTags(m[1]);
+          if (m[2] === 'CLEARMSG' && tags['target-msg-id']) removeWhere(`.msg[data-id="${CSS.escape(tags['target-msg-id'])}"]`);
+          else if (m[2] === 'CLEARCHAT') { if (tags['target-user-id']) removeWhere(`.msg[data-uid="${CSS.escape(tags['target-user-id'])}"]`); else wrap.innerHTML = ''; }
+        }
+      }
+    };
+    ws.onclose = () => { setTimeout(connect, retry); retry = Math.min(retry * 2, 15000); };
+    ws.onerror = () => ws.close();
+  }
+
+  if (DEMO) {
+    const SAMPLES = [
+      { platform: 'tw', author: 'Smeagol', badges: ['broadcaster'], text: 'Welcome to the cave, precious. Sit by the pool, mind the fishes.' },
+      { platform: 'tw', author: 'RiverGuardian', badges: ['moderator', 'subscriber'], text: 'Reminder: be nice to each other — no riddles about pocketses.' },
+      { platform: 'yt', author: 'Misty Mountain Moe', badges: ['member'], text: 'those eyes in the starting screen got me 😂' },
+      { platform: 'tw', author: 'BilbosBackpack', badges: ['vip'], text: '@Smeagol what has it got in its pocketses?' },
+    ];
+    SAMPLES.forEach((m, i) => setTimeout(() => addMessage({ ...m, color: '', emotes: '', action: false }), 120 + i * 240));
+  } else if (CHANNEL) {
+    connect();
+  }
+  // YouTube live chat bridged from Streamer.bot via the local server's SSE stream
+  if (!DEMO && location.protocol.startsWith('http')) {
+    try {
+      const es = new EventSource('/api/events');
+      es.addEventListener('yt_chat', (e) => {
+        try { const d = JSON.parse(e.data); if (d && d.text) addMessage({ id: d.id, uid: 'yt-' + d.author, platform: 'yt', author: d.author || 'YouTube', text: d.text, color: '', badges: d.badges || [], emotes: '', action: false }); } catch (_) {}
+      });
+      es.addEventListener('yt_delete', (e) => {
+        try { const d = JSON.parse(e.data); if (d && d.id) removeWhere(`.msg[data-id="${CSS.escape(d.id)}"]`); } catch (_) {}
+      });
+    } catch (_) {}
+  }
+  window.__chat = { add: (m) => addMessage({ platform: 'tw', badges: [], color: '', emotes: '', action: false, ...m }) };
+})();
+</script>
+</body>
+</html>

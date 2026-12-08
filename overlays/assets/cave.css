@@ -1,0 +1,77 @@
+/* Sméagol overlay pack · shared stone / bone / Precious-gold styling for the fullscreen cave scenes */
+  :root {
+    --void:#080c09; --deep:#0d130f; --stone:#162019; --stone2:#223026;
+    --bone:#d8d5c2; --bone2:#9aa392; --ice:#7ec8e3; --iceHi:#bce8f7; --gold:#e8b84b; --goldHi:#ffd978;
+    --title:'Cinzel','Trajan Pro',Georgia,serif; --flavor:'IM Fell English',Georgia,serif; --ui:'Cinzel',Georgia,serif;
+  }
+  html.pixel { --title:'Pixelify Sans','Cascadia Mono',monospace; --flavor:'Pixelify Sans','Cascadia Mono',monospace; --ui:'Pixelify Sans','Cascadia Mono',monospace; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { width:100%; height:100%; overflow:hidden; background:var(--void); }
+  #stage { position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0; overflow:hidden; }
+  canvas.layer { position:absolute; left:0; top:0; width:1920px; height:1080px; display:block; }
+  html.pixel canvas.layer { image-rendering:pixelated; }
+  .hud { position:absolute; inset:0; color:var(--bone); text-align:center; -webkit-font-smoothing:antialiased; }
+
+  /* headline */
+  .title { position:absolute; left:0; right:0; font-family:var(--title); font-weight:900; font-size:118px; line-height:1;
+    letter-spacing:.07em; padding-left:.07em; color:var(--bone); white-space:nowrap;
+    background:linear-gradient(100deg, #e6e3d1 0%, #d8d5c2 42%, #f6fbf6 50%, #d8d5c2 58%, #b4b7a3 100%);
+    background-size:300% 100%; background-position:100% 0; -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;
+    filter:drop-shadow(0 5px 0 #030504) drop-shadow(0 0 26px rgba(126,200,227,.22)); }
+  html.pixel .title { font-weight:700; font-size:128px; letter-spacing:.05em; padding-left:.05em;
+    filter:drop-shadow(0 6px 0 #030504) drop-shadow(6px 0 0 rgba(3,5,4,.6)) drop-shadow(0 0 22px rgba(126,200,227,.2)); }
+  .title.shine { animation:shine 1.6s ease-in-out 1; }
+  @keyframes shine { from { background-position:100% 0; } to { background-position:0% 0; } }
+
+  .sub { position:absolute; left:0; right:0; font-family:var(--flavor); font-style:italic; font-size:38px; letter-spacing:.14em;
+    color:var(--bone2); text-shadow:0 2px 0 #030504, 0 0 18px rgba(126,200,227,.18); white-space:nowrap; }
+  html.pixel .sub { font-style:normal; font-weight:500; font-size:30px; letter-spacing:.3em; padding-left:.3em; text-shadow:0 3px 0 #030504; }
+  .sub .dot { display:inline-block; animation:dot 1.8s ease-in-out infinite; }
+  .sub .dot:nth-child(2) { animation-delay:.25s; } .sub .dot:nth-child(3) { animation-delay:.5s; }
+  @keyframes dot { 0%, 100% { opacity:.25; } 40% { opacity:1; } }
+
+  /* golden ring divider */
+  .divider { position:absolute; left:50%; width:560px; height:34px; transform:translateX(-50%); display:flex; align-items:center; gap:14px; }
+  .divider .ln { flex:1; height:2px; background:linear-gradient(90deg, rgba(232,184,75,0), rgba(232,184,75,.75)); }
+  .divider .ln.r { background:linear-gradient(270deg, rgba(232,184,75,0), rgba(232,184,75,.75)); }
+  .ring { position:relative; width:34px; height:34px; flex:none; }
+  .ring svg { width:100%; height:100%; overflow:visible; filter:drop-shadow(0 0 8px rgba(255,217,120,.45)); }
+  .glint { position:absolute; left:4px; top:-2px; width:18px; height:18px; animation:glint 4.6s ease-in-out infinite; transform:scale(0); }
+  @keyframes glint { 0%, 70%, 100% { transform:scale(0) rotate(0deg); opacity:0; } 78% { transform:scale(1) rotate(40deg); opacity:1; } 88% { transform:scale(0) rotate(80deg); opacity:0; } }
+
+  /* stone plates with engraved gold corners */
+  .plate { position:absolute; left:50%; transform:translateX(-50%); background:linear-gradient(180deg, rgba(34,48,38,.92), rgba(13,19,15,.94));
+    border:2px solid #050806; box-shadow:inset 0 1px 0 rgba(216,213,194,.09), inset 0 -3px 0 rgba(0,0,0,.45), 0 10px 28px rgba(0,0,0,.6); }
+  html.pixel .plate { box-shadow:inset 0 3px 0 rgba(216,213,194,.07), inset 0 -3px 0 rgba(0,0,0,.45), 6px 6px 0 rgba(0,0,0,.55);
+    clip-path:polygon(0 6px, 6px 6px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 6px), 0 calc(100% - 6px)); }
+  .plate::before { content:''; position:absolute; inset:6px; border:1px solid rgba(232,184,75,.28); pointer-events:none; }
+  .c { position:absolute; width:16px; height:16px; border:0 solid var(--gold); }
+  .c.tl { left:4px; top:4px; border-left-width:3px; border-top-width:3px; } .c.tr { right:4px; top:4px; border-right-width:3px; border-top-width:3px; }
+  .c.bl { left:4px; bottom:4px; border-left-width:3px; border-bottom-width:3px; } .c.br { right:4px; bottom:4px; border-right-width:3px; border-bottom-width:3px; }
+  html.pixel .c.tl, html.pixel .c.tr, html.pixel .c.bl, html.pixel .c.br { left:auto; right:auto; top:auto; bottom:auto; }
+  html.pixel .c.tl { left:9px; top:9px; } html.pixel .c.tr { right:9px; top:9px; } html.pixel .c.bl { left:9px; bottom:9px; } html.pixel .c.br { right:9px; bottom:9px; }
+
+  .timer { min-width:400px; padding:14px 46px 12px; }
+  .timer .lbl { font-family:var(--ui); font-weight:700; font-size:17px; letter-spacing:.42em; padding-left:.42em; color:var(--bone2); }
+  .timer .digits { font-family:var(--ui); font-weight:700; font-size:60px; line-height:1.08; color:var(--goldHi); margin-top:4px;
+    text-shadow:0 3px 0 #2a1d05, 0 0 22px rgba(255,217,120,.35); }
+  .timer .digits span { display:inline-block; width:.68em; text-align:center; }
+  .timer .digits span.colon { width:.34em; animation:colon 1s steps(1) infinite; }
+  @keyframes colon { 50% { opacity:.35; } }
+  .timer .digits.done { font-size:38px; letter-spacing:.12em; padding:10px 0 6px; animation:pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.6; } }
+  html.pixel .timer .lbl { font-size:18px; letter-spacing:.34em; }
+  html.pixel .timer .digits { font-size:64px; text-shadow:0 4px 0 #2a1d05, 0 0 18px rgba(255,217,120,.3); }
+
+  .name { padding:10px 40px 9px; font-family:var(--ui); font-weight:700; font-size:28px; letter-spacing:.34em; color:var(--bone);
+    white-space:nowrap; text-shadow:0 2px 0 #030504; }
+  .name .gem { display:inline-block; width:9px; height:9px; background:var(--gold); transform:rotate(45deg) translateY(-4px); margin:0 22px 0 4px; box-shadow:0 0 8px rgba(255,217,120,.6); }
+  .name .gem:last-child { margin:0 0 0 2px; }
+  html.pixel .name { font-size:30px; letter-spacing:.24em; }
+  /* the plate hangs from the cave ceiling on two little gold chains */
+  .chain { position:absolute; top:-64px; width:4px; height:66px; background:repeating-linear-gradient(180deg, #8a6418 0 3px, #e8b84b 3px 7px, #6b4b14 7px 9px); opacity:.85; }
+  .chain.l { left:30px; } .chain.r { right:30px; }
+  html.pixel .chain { background:repeating-linear-gradient(180deg, #e8b84b 0 6px, #6b4b14 6px 9px); clip-path:none; }
+  .name { clip-path:none !important; overflow:visible; }
+  html.pixel .name .gem { transform:translateY(-4px); }
+  .hidden { display:none !important; }

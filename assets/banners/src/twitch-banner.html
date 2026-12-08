@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Twitch Profile Banner</title>
+<style>html,body{margin:0;background:#080c09;overflow:hidden}canvas{display:block}</style></head>
+<body><canvas id="c" width="2400" height="960"></canvas>
+<script src="common.js"></script>
+<script>
+// Twitch profile banner 2400×960 · art lives on the left/right edges, centre (≈ x 700–1700) kept quiet for Twitch's profile cards
+boot(async () => {
+  const W = 2400, H = 960, cv = document.getElementById('c'), g = cv.getContext('2d');
+  const img = await loadImg('sprites/tw.png');
+  const tex = stoneTexture(W, H, 101, { scale: 140, light: '#1a2620', hi: '#2c3b33' });
+  const tex2 = stoneTexture(W, H, 113, { scale: 64, veins: 0.1 });
+
+  // back wall
+  g.drawImage(tex, 0, 0);
+  g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = 0.45; g.drawImage(tex2, 0, 0, W, H / 3.2, 0, 0, W, H); g.restore();
+  const amb = g.createRadialGradient(1200, 560, 40, 1200, 520, 1400);
+  amb.addColorStop(0, 'rgba(60,96,86,0.36)'); amb.addColorStop(0.35, 'rgba(22,36,30,0.18)'); amb.addColorStop(0.7, 'rgba(3,5,4,0.45)'); amb.addColorStop(1, 'rgba(1,2,1,0.85)');
+  g.fillStyle = amb; g.fillRect(0, 0, W, H);
+  glow(g, 1200, 600, 800, '#3f7a74', 0.08, 'screen');
+  shaft(g, 1080, 40, 110, 420, 760, 0.10, 0.10);
+  shaft(g, 1420, 60, 70, 260, 700, -0.14, 0.07);
+
+  // far stalactites
+  { const R = rng(15);
+    for (let i = 0; i < 30; i++) { const x = R() * W, len = 120 + R() * 220, wd = 30 + R() * 50;
+      stalactite(g, x, 60 + R() * 90, len, wd, 200 + i, { fog: 0.55, fogColor: 'rgba(34,52,46,0.55)', lit: '#3d5249', mid: '#1a2520', rim: 0.25, dripScale: 0.7, tex: tex2 }); } }
+  mist(g, 0, W, 380, 90, 13, 0.05);
+  // far shore
+  { const R = rng(19), pts = [[-50, 830]]; let y = 792;
+    for (let x = -50; x <= W + 50; x += 22 + R() * 30) { y = clamp(y + (R() - 0.5) * 16, 776, 806); pts.push([x, y - (R() < 0.1 ? 14 + R() * 20 : 0)]); }
+    pts.push([W + 50, 830]);
+    rock(g, pts, { box: [0, 760, 0, 830], lit: '#1c2822', mid: '#0f1713', dark: '#080c0a', tex: tex2, texAlpha: 0.5, rimPts: pts.slice(1, -1), rims: [[C.ice, 0.13, 1.4]] });
+    for (let i = 0; i < 16; i++) { const x = 60 + R() * (W - 120); if (x > 760 && x < 1640) continue; const hh = 40 + R() * 100, ww = 14 + R() * 22, b0 = 800, lean = (R() - 0.5) * ww * 0.6;
+      const p = [[x - ww, b0], [x - ww * 0.55, b0 - hh * 0.45], [x - ww * 0.22 + lean, b0 - hh * 0.92], [x + lean, b0 - hh], [x + ww * 0.25 + lean, b0 - hh * 0.85], [x + ww * 0.6, b0 - hh * 0.4], [x + ww, b0]];
+      rock(g, p, { box: [x - ww, 0, x + ww, 0], lit: '#26352e', mid: '#111915', dark: '#080c0a', tex: tex2, texAlpha: 0.4, rimPts: p.slice(1, 5), rims: [[C.ice, 0.2, 1.5]] }); } }
+  mist(g, 0, W, 790, 36, 14, 0.06);
+
+  // ceiling + hanging stalactites (heavier at the edges, sparse & short in the middle)
+  ceiling(g, W, 70, 40, 131, tex, { bias: x => 120 * Math.pow(Math.abs(x - 1200) / 1200, 2), rim: 0.16, edge: '#16211c', edge2: '#2a3a32', texAlpha: 0.7 });
+  { const S = [[70, 120, 520, 150], [210, 100, 360, 92], [350, 90, 250, 64], [470, 80, 300, 70], [600, 80, 180, 44], [760, 70, 120, 32], [900, 66, 150, 34],
+               [1060, 64, 100, 28], [1330, 64, 110, 30], [1500, 66, 140, 34], [1640, 70, 190, 42], [1780, 80, 150, 40]];
+    S.forEach(([x, t, l, w], i) => stalactite(g, x, t, l, w, 400 + i, { tex: tex2, rim: 0.45, lit: '#506a5d', mid: '#1b2721', dark: '#060908' })); }
+
+  // ── LEFT EDGE: the Precious glinting on a wet ledge
+  const ringX = 330, ringY = 640;
+  glow(g, ringX, ringY, 600, C.gold, 0.09);
+  { const top = [[-40, 700], [80, 676], [190, 664], [300, 658], [400, 664], [480, 684], [530, 720]];
+    rock(g, top.concat([[560, 800], [520, 1000], [-40, 1000]]), { box: [300, 650, 380, 900], lit: '#6f6440', mid: '#262c24', dark: '#050806', tex: tex2, texAlpha: 0.6, rough: 9, seed: 3, facets: 31, bounds: [0, 660, 540, 820], fs: 70, flk: '#c9b47a', nc: 8,
+      rimPts: top, rims: [[C.gold, 0.5, 2.6], ['#fff1c4', 0.22, 1.1]] }); }
+  ring(g, ringX, ringY, 58, { tilt: 0.34, rot: 0.05, thick: 0.27, haloR: 6, inscription: true, glintR: 1.5 });
+  // left framing column
+  { const edge = [[220, -40], [180, 120], [150, 260], [120, 420], [80, 560], [40, 700], [-40, 760]];
+    rock(g, edge.concat([[-60, -40]]), { box: [220, 0, 0, 0], lit: '#3a4d43', mid: '#141c17', dark: '#030504', tex, texAlpha: 0.8, rough: 9, seed: 7, facets: 35, bounds: [0, 0, 220, 760], rimPts: edge.slice(1, 6), rims: [[C.gold, 0.18, 2], [C.ice, 0.12, 1]] }); }
+
+  // ── RIGHT EDGE: Sméagol peeking round a rock pillar, eyeing the ring across the cave
+  const s = 0.62, X0 = 1548, Y0 = 22;
+  const EY = [[570, 590, 128], [860, 672, 128]];
+  const sm = litSmeagol(img, s, {
+    grade: 'rgba(18,40,42,0.22)',
+    key: { x: -400, y: 700, r: 1300, col: C.gold, a: 0.16 },
+    shade: { x: 700, y: 640, r0: 280, r1: 1000, a0: 0.12, a1: 0.78 },
+    side: { x0: 900, x1: 1350, a: 0.55 },
+    eyes: EY, eyeRestore: 0.7,
+    rim: { dx: 7, dy: 5, a: 0.5, col: '#9ad8ea' },
+    fade: [1040, 1190],
+  });
+  g.drawImage(sm, X0, Y0);
+  eyeGlow(g, EY, s, X0, Y0, 0.85);
+
+  // pool
+  const YL = 806;
+  water(g, W, H, YL, 141, { amp: 5, refl: 0.6, glints: 120, ripples: [{ x: ringX + 40, y: YL + 30, r: 160, a: 0.2 }, { x: 1200, y: YL + 60, r: 220, a: 0.12 }, { x: 1930, y: YL + 22, r: 260, a: 0.26 }] });
+  mist(g, 0, W, YL - 4, 30, 18, 0.07);
+
+  // right pillar he hides behind (foreground)
+  { const edge = [[2290, -40], [2262, 160], [2280, 300], [2236, 430], [2258, 560], [2230, 690], [2262, 820], [2240, 1000]];
+    rock(g, edge.concat([[2500, 1000], [2500, -40]]), { box: [2230, 0, 2400, 0], lit: '#41584c', mid: '#18221c', dark: '#050806', tex, texAlpha: 0.85, rough: 10, seed: 5, facets: 33, bounds: [2230, 0, 2400, 960], nf: 30, nc: 12,
+      rimPts: edge.slice(1, 7), rims: [[C.ice, 0.32, 3], ['#cfeef8', 0.18, 1.2]] }); }
+  motes(g, 120, [0, 100, W, 820], 161, { r: 2, a: 0.5, goldFrac: 0.18 });
+  star(g, ringX + 34, ringY + 12, 74, 0.85);
+  vignette(g, W, H, 1200, 480, 600, 1500, 0.72);
+  grain(g, W, H, 15, 0.06);
+});
+</script></body></html>

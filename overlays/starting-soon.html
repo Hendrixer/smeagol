@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sméagol — Starting Soon</title>
+<link rel="icon" href="data:,">
+<!--
+  SMÉAGOL // STARTING SOON · fullscreen 16:9 scene (OBS Browser Source 1920×1080 or 3840×2160)
+  URL: http://127.0.0.1:8788/overlays/starting-soon.html
+  Params
+    ?name=SMEAGOL          channel plate hanging from the ceiling (omitted = no plate)
+    ?sub=STIRRING IN THE CAVE...   flavour line under the title
+    ?title=STARTING SOON   override the headline
+    ?mins=5                countdown minutes (0 = hide timer; default 5)
+    ?until=19:30           count down to a wall-clock time instead (survives source reloads)
+    ?style=pixel|cartoon   art style (default: whatever the avatar last used, else pixel)
+    ?px=640                pixel-mode buffer width (480 chunkier · 960 finer)
+    ?fps=60                animation frame cap (30 halves the GPU cost)
+    ?motes=72              floating cave dust count
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=IM+Fell+English:ital@0;1&family=Pixelify+Sans:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/cave.css">
+<style>
+  .title { top:500px; } .sub { top:640px; } .divider { top:706px; } .timer { top:758px; } .name { top:56px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="bg" class="layer"></canvas>
+  <canvas id="fx" class="layer"></canvas>
+  <canvas id="fg" class="layer"></canvas>
+  <div class="hud">
+    <h1 class="title" id="title">STARTING SOON</h1>
+    <div class="sub" id="sub"></div>
+    <div class="divider" aria-hidden="true">
+      <span class="ln"></span>
+      <span class="ring">
+        <svg viewBox="0 0 34 34"><defs>
+          <linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff0b8"/><stop offset=".3" stop-color="#ffd978"/><stop offset=".65" stop-color="#e8b84b"/><stop offset="1" stop-color="#7a5514"/></linearGradient></defs>
+          <ellipse cx="17" cy="17" rx="11" ry="11" fill="none" stroke="#5e420f" stroke-width="6"/>
+          <ellipse cx="17" cy="17" rx="11" ry="11" fill="none" stroke="url(#rg)" stroke-width="4.4"/>
+          <path d="M8.6 12.2 A11 11 0 0 1 16 6.05" fill="none" stroke="#fff8dc" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <svg class="glint" viewBox="-10 -10 20 20"><path d="M0-10 1.4-1.4 10 0 1.4 1.4 0 10-1.4 1.4-10 0-1.4-1.4Z" fill="#fff6d6"/></svg>
+      </span>
+      <span class="ln r"></span>
+    </div>
+    <div class="plate timer" id="timer"><i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>
+      <div class="lbl" id="tlbl">THE CAVE OPENS IN</div>
+      <div class="digits" id="digits"></div>
+    </div>
+    <div class="plate name hidden" id="name"><i class="chain l"></i><i class="chain r"></i><i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i><span class="gem"></span><span id="nameText"></span><span class="gem"></span></div>
+  </div>
+</div>
+<script src="assets/cave.js"></script>
+<script>
+  CavePage({ mode: 'soon', sub: 'STIRRING IN THE CAVE...', mins: 5, label: 'THE CAVE OPENS IN', doneLabel: 'THE CAVE OPENS', doneText: 'ANY MOMENT, PRECIOUS' });
+</script>
+</body>
+</html>

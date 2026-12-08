@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>YouTube Banner</title>
+<style>html,body{margin:0;background:#080c09;overflow:hidden}canvas{display:block}
+body.guides #g{position:fixed;inset:0;pointer-events:none}</style></head>
+<body><canvas id="c" width="2560" height="1440"></canvas>
+<script src="common.js"></script>
+<script>
+// YouTube channel art 2560×1440 · focal art kept inside the 1546×423 all-device safe zone (x 507–2053, y 508–932)
+boot(async () => {
+  const W = 2560, H = 1440, cv = document.getElementById('c'), g = cv.getContext('2d');
+  const SAFE = [507, 508, 2053, 932];
+  const img = await loadImg('sprites/yt.png');
+  const tex = stoneTexture(W, H, 11, { scale: 150, light: '#1a2620', hi: '#2c3b33' });
+  const tex2 = stoneTexture(W, H, 23, { scale: 70, veins: 0.1 });
+
+  // ── back wall: mottled stone + vertical flowstone streaks + cold glow off the pool
+  g.drawImage(tex, 0, 0);
+  g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = 0.45; g.drawImage(tex2, 0, 0, W, H / 3.2, 0, 0, W, H); g.restore();
+  const amb = g.createRadialGradient(1450, 780, 40, 1400, 760, 1500);
+  amb.addColorStop(0, 'rgba(70,108,96,0.42)'); amb.addColorStop(0.28, 'rgba(26,42,36,0.22)'); amb.addColorStop(0.62, 'rgba(3,5,4,0.45)'); amb.addColorStop(1, 'rgba(1,2,1,0.88)');
+  g.fillStyle = amb; g.fillRect(0, 0, W, H);
+  glow(g, 1500, 800, 900, '#3f7a74', 0.10, 'screen');
+  shaft(g, 1250, 160, 140, 520, 860, -0.16, 0.16);
+  shaft(g, 820, 240, 70, 260, 700, 0.10, 0.08);
+
+  // far stalactites (hazy)
+  { const R = rng(5);
+    for (let i = 0; i < 34; i++) { const x = R() * W, len = 160 + R() * 300, wd = 26 + R() * 46;
+      stalactite(g, x, 230 + R() * 150, len, wd * 1.3, 100 + i, { fog: 0.55, fogColor: 'rgba(34,52,46,0.55)', lit: '#3d5249', mid: '#1a2520', rim: 0.25, dripScale: 0.7, tex: tex2 }); } }
+  mist(g, 0, W, 560, 110, 3, 0.05);
+  // far shore: broken ledge + stalagmite stumps on the waterline
+  { const R = rng(9), pts = [[-50, 905]];
+    let y = 860;
+    for (let x = -50; x <= W + 50; x += 22 + R() * 30) { y = clamp(y + (R() - 0.5) * 18, 842, 878); pts.push([x, y - (R() < 0.12 ? 18 + R() * 26 : 0)]); }
+    pts.push([W + 50, 905]);
+    rock(g, pts, { box: [0, 820, 0, 905], lit: '#1c2822', mid: '#0f1713', dark: '#080c0a', tex: tex2, texAlpha: 0.5,
+      rimPts: pts.slice(1, -1), rims: [[C.ice, 0.14, 1.4]] });
+    for (let i = 0; i < 18; i++) { const x = 60 + R() * (W - 120); if (x > 1150 && x < 2050) continue; const hh = 50 + R() * 120, ww = 16 + R() * 26, b0 = 868;
+      const lean = (R() - 0.5) * ww * 0.6;
+      const p = [[x - ww, b0], [x - ww * 0.55, b0 - hh * 0.45], [x - ww * 0.22 + lean, b0 - hh * 0.92], [x + lean, b0 - hh], [x + ww * 0.25 + lean, b0 - hh * 0.85], [x + ww * 0.6, b0 - hh * 0.4], [x + ww, b0]];
+      rock(g, p, { box: [x - ww, 0, x + ww, 0], lit: '#26352e', mid: '#111915', dark: '#080c0a', tex: tex2, texAlpha: 0.4, rimPts: p.slice(1, 5), rims: [[C.ice, 0.22, 1.6]] }); } }
+  mist(g, 0, W, 850, 40, 4, 0.06);
+
+  // ── ceiling + main stalactites (hangs low at the edges, opens up over the safe band)
+  ceiling(g, W, 290, 90, 31, tex, { bias: x => 260 * Math.pow(Math.abs(x - 1350) / 1350, 2.2), rim: 0.16, edge: '#16211c', edge2: '#2a3a32', texAlpha: 0.7 });
+  { const R = rng(71); for (let i = 0; i < 26; i++) { const x = R() * W, wd = 40 + R() * 70; stalactite(g, x, 60 + R() * 120, 140 + R() * 200, wd, 700 + i, { tex: tex2, fog: 0.25, fogColor: 'rgba(26,40,34,0.25)', lit: '#465c51', mid: '#18221d', rim: 0.3 }); } }
+  { const S = [[150, 420, 360, 170], [330, 380, 330, 110], [470, 300, 360, 80], [690, 300, 310, 60], [905, 310, 250, 46], [1010, 300, 330, 54],
+               [1150, 290, 200, 40], [1470, 290, 180, 36], [1580, 296, 236, 50], [1900, 300, 300, 62], [2080, 330, 380, 96], [2240, 380, 460, 140], [2430, 400, 540, 180]];
+    S.forEach(([x, t, l, w], i) => stalactite(g, x, t, l, w, 300 + i, { tex: tex2, rim: 0.45, lit: '#506a5d', mid: '#1b2721', dark: '#060908' })); }
+
+  // ── the Precious, resting on a wet stone in the pool
+  const ringX = 1318, ringY = 826;
+  glow(g, ringX, ringY - 10, 520, C.gold, 0.10);
+  { const p = [[ringX - 170, 905], [ringX - 150, 872], [ringX - 96, 846], [ringX - 20, 836], [ringX + 60, 838], [ringX + 120, 852], [ringX + 158, 878], [ringX + 176, 905]];
+    rock(g, p, { box: [ringX - 120, 830, ringX + 80, 905], lit: '#7a6a3e', mid: '#2c3026', dark: '#0b0e0c', tex: tex2, texAlpha: 0.7, rough: 6, seed: 9, facets: 41, bounds: [ringX - 170, 836, ringX + 176, 905], fs: 40, flk: '#c9b47a', nc: 5,
+      rimPts: p.slice(1, 7), rims: [[C.gold, 0.55, 2.2], ['#fff1c4', 0.25, 1]] }); }
+  ring(g, ringX, ringY, 62, { tilt: 0.34, rot: -0.06, thick: 0.27, haloR: 6, inscription: true, glintR: 1.6 });
+
+  // ── Sméagol rising out of the pool behind the rock pillar, staring at his precious
+  const s = 0.40, X0 = 1414, Y0 = 456;
+  const sm = litSmeagol(img, s, {
+    grade: 'rgba(18,40,42,0.20)',
+    key: { x: (ringX - X0) / s, y: (ringY - Y0) / s, r: 1100, col: C.gold, a: 0.34 },
+    shade: { x: 720, y: 640, r0: 260, r1: 980, a0: 0.10, a1: 0.72 },
+    side: { x0: 950, x1: 1500, a: 0.55 },
+    eyes: [[585, 592, 150], [905, 640, 150]], eyeRestore: 0.75,
+    rim: { dx: 7, dy: 6, a: 0.55, col: '#9ad8ea' },
+    fade: [1065, 1110],
+  });
+  g.drawImage(sm, X0, Y0);
+  eyeGlow(g, [[585, 592, 150], [905, 640, 150]], s, X0, Y0, 0.8);
+
+  // pool + reflections (everything above y=890 mirrors)
+  const YL = 890;
+  water(g, W, H, YL, 41, { amp: 6, refl: 0.6, ripples: [{ x: 1735, y: YL + 6, r: 240, a: 0.32 }, { x: ringX, y: YL + 4, r: 190, a: 0.22 }, { x: 905 + 5, y: YL + 120, r: 120, a: 0.16 }, { x: 2080, y: YL + 70, r: 140, a: 0.15 }] });
+  glow(g, ringX, YL + 70, 260, C.gold, 0.08);
+  mist(g, 0, W, YL - 6, 34, 8, 0.07);
+
+  // ── foreground: rock pillar on the right he hides behind (drawn after the pool, it stands in it)
+  { const edge = [[2000, -40], [1978, 180], [1994, 340], [1962, 520], [1984, 610], [1966, 690], [1990, 780], [1972, 900], [2010, 1080], [1984, 1260], [2010, 1480]];
+    const pts = edge.concat([[2700, 1480], [2700, -40]]);
+    rock(g, pts, { box: [1980, 0, 2400, 0], lit: '#41584c', mid: '#18221c', dark: '#050806', tex, texAlpha: 0.85, rough: 10, seed: 11, facets: 43, bounds: [1960, 0, 2560, 1440], nf: 50, nc: 18,
+      rimPts: edge.slice(1, 9), rims: [[C.ice, 0.30, 3], ['#cfeef8', 0.18, 1.2]] });
+    // warm bounce from the ring on the pillar edge near his face
+    glow(g, 1975, 740, 150, C.gold, 0.07); }
+  // left foreground: dark near rocks in the water + near-camera stalactite (TV-edge framing)
+  { const p = [[-60, 1480], [-60, 980], [120, 940], [260, 960], [380, 1010], [470, 1080], [520, 1200], [560, 1480]];
+    rock(g, p, { box: [0, 940, 400, 1480], lit: '#18231e', mid: '#070a08', dark: '#020302', tex, texAlpha: 0.5, rough: 10, seed: 13, rimPts: p.slice(2, 6), rims: [[C.ice, 0.18, 2.5]] });
+    const p2 = [[300, 940], [360, 905], [430, 898], [520, 910], [560, 935]];
+    rock(g, p2.concat([[560, 960], [300, 960]]), { box: [300, 895, 560, 960], lit: '#1e2a24', mid: '#0a0e0c', dark: '#040605', rimPts: p2.slice(1, 4), rims: [[C.ice, 0.22, 2]] }); }
+
+  // atmosphere
+  motes(g, 140, [500, 480, 2050, 900], 61, { r: 2.2, a: 0.55, goldFrac: 0.22 });
+  motes(g, 220, [0, 0, W, H], 62, { r: 1.6, a: 0.3, goldFrac: 0.08 });
+  star(g, ringX + 36, ringY + 14, 80, 0.8);
+  vignette(g, W, H, 1300, 730, 700, 1800, 0.78);
+  grain(g, W, H, 5, 0.06);
+
+  if (location.hash === '#guides') {
+    g.save(); g.setLineDash([16, 10]); g.lineWidth = 3;
+    g.strokeStyle = 'rgba(255,80,80,0.9)'; g.strokeRect(SAFE[0], SAFE[1], SAFE[2] - SAFE[0], SAFE[3] - SAFE[1]);
+    g.strokeStyle = 'rgba(255,200,80,0.8)'; g.strokeRect(0, 508, W, 424);         // desktop max crop 2560×423
+    g.strokeStyle = 'rgba(120,220,255,0.8)'; g.strokeRect(352, 508, 1855, 424);   // tablet 1855×423
+    g.restore();
+  }
+});
+</script></body></html>
